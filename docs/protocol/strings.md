@@ -84,8 +84,8 @@ def write_gstring(string_data):
 
 The reader of a packet bundle splits the stream on newline characters (0x0A). Every packet
 ends with one: the server's send queue appends `'\n'` to each packet
-(gs2lib `CFileQueue.cpp:101-103`), and the receiver cuts each packet with
-`readString("\n")` (`server/include/network/IPacketHandler.h:330`). That newline belongs
+(gs2lib `CFileQueue.cpp:104-106`), and the receiver cuts each packet with
+`readString("\n")` (`server/include/network/IPacketHandler.h:336`). That newline belongs
 to the packet framing. It is not a terminator that individual string fields carry.
 
 **What this means for strings**:
@@ -179,11 +179,11 @@ Do not use only "gstring" without context.
 | Packet | String Type | Field |
 |--------|-------------|-------|
 | PLI_LEVELWARP | Read-to-end | Level name (after X, Y) |
-| PLI_TOALL | Length byte on the wire, read-to-end by the server | Chat message. Reference quirk: `readString(readGUChar())` (`server/src/player/Player.cpp:1765`) converts the length to its decimal text (gs2lib `CString.cpp:133-138`) and uses that as a delimiter (gs2lib `CString.cpp:272-291`), so the length is never used as a length and the message is cut at the first occurrence of those digits |
+| PLI_TOALL | Length byte on the wire, read-to-end by the server | Chat message. Reference quirk: `readString(readGUChar())` (`server/src/player/Player.cpp:1821`) converts the length to its decimal text (gs2lib `CString.cpp:133-138`) and uses that as a delimiter (gs2lib `CString.cpp:272-291`), so the length is never used as a length and the message is cut at the first occurrence of those digits |
 | PLO_LEVELNAME | Read-to-end | Level name (entire payload) |
 | PLO_LEVELLINK | Read-to-end | Link data |
 | PLO_FILESENDFAILED | Read-to-end | Filename |
-| PLO_TOALL | Length-prefixed | Chat message (after the GSHORT player ID; `server/src/player/Player.cpp:1782`) |
+| PLO_TOALL | Length-prefixed | Chat message (after the GSHORT player ID; `server/src/player/Player.cpp:1838`) |
 | Player props (nickname, etc.) | Length-prefixed | Various string properties |
 | NPC props | Length-prefixed | Various string properties |
 
@@ -194,7 +194,7 @@ Do not use only "gstring" without context.
 Reborn selects the text encoding by session type. This is Reborn's policy, not a
 rule found in the reference. The reference server treats text as opaque bytes (it keeps a
 per-account `codePage`, default 1252, set by a client property: `server/include/Account.h:72`,
-`server/src/player/PlayerProps.cpp:1055-1063`), and no list-server text decoding was found
+`server/src/player/PlayerProps.cpp:1022-1033`), and no list-server text decoding was found
 in the list-server source or the reference client. The claim that the two sessions differ
 is backed only by Reborn's own tests, so treat it as **unverified** against the reference:
 

@@ -83,14 +83,18 @@ bomb, item, horse and throw.
 deflated (zlib 1.0.4) and written as `[len_hi][len_lo][zlib stream]`. There is no size
 threshold: every flush is compressed. Id 100 (`PLO_RAWDATA`) already exists and switches the
 reader to a byte count for file data. This is GEN_2's framing with no cipher. The reference server still sends and reads this
-framing for `PLTYPE_CLIENT` logins whose token resolves (gs2lib `CFileQueue.cpp:180-203`,
-`IPacketHandler.h:261-266`; length is a big-endian `uint16`, `CString.cpp:1663-1670`).
+framing for `PLTYPE_CLIENT` logins whose token resolves (gs2lib `CFileQueue.cpp:216-239`,
+`IPacketHandler.h:263-266`; length is a big-endian `uint16`, writer `CString.cpp:1657-1664`, reader `:1700-1705`).
 
 **Login.** The first message is a normal id-0 line: a type byte (`' '` = player; the 1.x
 GServers take `'!'` as RemoteControl), the 8-byte `GSERVnnn` token, then the account and the
 password, each as a GSTRING. It is the gen-3 login shape without the key byte. The reference accepts exactly this
-(`PlayerClient.cpp:318-349` on beta4, [Versions and Encryption](versions-encryption.md)). The connect
-dialog defaults to `guest` / `guest`.
+(`PlayerClient.cpp:319-354` on beta4, [Versions and Encryption](versions-encryption.md)). A
+login whose token resolves to `CLVER_1_411` or older is served by `PlayerClientOriginal`
+(`PlayerLogin.cpp:28-43`, `:85-90`), a subclass that replaces only the level-entry methods
+(`warp`, `enterLevel`, `sendStaticLevelData` and `sendDynamicLevelData`,
+`server/include/player/PlayerClientOriginal.h:24-44`); login, props and every packet handler
+are the ordinary client's. The connect dialog defaults to `guest` / `guest`.
 
 | Client | Token |
 |---|---|

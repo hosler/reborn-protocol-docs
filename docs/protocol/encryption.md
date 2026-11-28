@@ -17,7 +17,7 @@ A packet passes through the following stages:
 ### Sending
 
 The diagram shows the GEN_5 send path. The reference server's queue (gs2lib
-`CFileQueue.cpp:230-269`) compresses the bundle, encrypts the compressed bytes with the limit
+`CFileQueue.cpp:266-308`) compresses the bundle, encrypts the compressed bytes with the limit
 for the chosen type, and only then puts the unencrypted type byte in front. The length
 prefix is `encrypted length + 1`.
 
@@ -141,12 +141,12 @@ the client-to-server direction. An incorrect order prevents communication.
 ## ENCRYPT_GEN_2: The NC / Listserver Format
 
 GEN_2 is the **live** encryption for several connection types: **NC (NPC Control)** clients,
-legacy `PLTYPE_CLIENT` (1.x) game clients (`server/src/player/PlayerClient.cpp:302-304`),
+legacy `PLTYPE_CLIENT` (1.x) game clients (`server/src/player/PlayerClient.cpp:303-305`),
 legacy `PLTYPE_RC` (`server/src/player/PlayerRC.cpp:148-151`), and the **listserver**
 bootstrap. The list server starts every connection in GEN_2 and switches both directions to
 GEN_5 after the first initialization packet
 (`graal-serverlist/server/src/PlayerConnection.cpp:42-43,305-306,321-322`). GEN_1 is also
-still reachable: `PLTYPE_WEB` clients get it (`PlayerClient.cpp:312-315`), and the game
+still reachable: `PLTYPE_WEB` clients get it (`PlayerClient.cpp:313-316`), and the game
 server's own `REGISTERV3` to the list server goes out as GEN_1, then GEN_2
 (`server/src/ServerList.cpp:264-266`). If you implement an NC client, you implement GEN_2.
 
@@ -166,7 +166,7 @@ GEN_2 is the simplest format:
   the key byte only when `gen > ENCRYPT_GEN_3` (`server/src/player/PlayerNC.cpp:120`,
   `server/src/player/PlayerRC.cpp:159`). Since GEN_2 < GEN_3, GEN_2 NC and RC logins do
   **not** send it. The game-client path uses a different rule: it reads the key whenever the
-  version token is still unknown (`PlayerClient.cpp:333-341`). See
+  version token is still unknown (`PlayerClient.cpp:334-342`). See
   [Login Packet Layout](versions-encryption.md#login-packet-layout).
 - The decompressed bundle is the usual `[id+32][body]\n` packet stream.
 
@@ -188,25 +188,30 @@ GEN_5 uses a Linear Congruential Generator (LCG) to produce a key stream. It the
 class Encryption {
     uint8_t key;           // Current key byte (0-255)
     uint32_t iterator;     // LCG state (starts at 0x4A80B38 for GEN_5)
-    int32_t limit;         // How many 4-byte blocks to encrypt (-1 = unlimited)
+    int32_t limit;         // At most this many 4-byte groups (-1 = unlimited)
+    bool allowPartialIteration = true;  // process a last group shorter than 4 bytes
 };
 
-// From GServer-v2 CEncryption.cpp
+// From gs2lib CEncryption.cpp (decrypt :73-95, encrypt :135-157; the two loops are identical)
 void decrypt(uint8_t* data, size_t length) {
     const uint8_t* iter_bytes = reinterpret_cast<const uint8_t*>(&iterator);
 
-    for (size_t i = 0; i < length; i++) {
-        if (i % 4 == 0) {
-            if (limit == 0) return;
-            iterator = iterator * 0x8088405 + key;  // LCG step
-            if (limit > 0) limit--;
-        }
-        data[i] ^= iter_bytes[i % 4];
+    size_t groups = allowPartialIteration ? (length + 3) / 4 : length / 4;
+    if (limit >= 0) groups = std::min<size_t>(groups, limit);
+
+    for (size_t g = 0; g < groups; g++) {
+        iterator = iterator * 0x8088405 + key;  // LCG step, one per group
+        for (size_t j = 0; j < 4 && 4 * g + j < length; j++)
+            data[4 * g + j] ^= iter_bytes[j];
     }
 }
 ```
 
-The algorithm advances the iterator with an LCG multiplier of `0x8088405` every 4 bytes. It uses each iterator byte to XOR one data byte.
+The algorithm advances the iterator with an LCG multiplier of `0x8088405` once per group of
+4 bytes. It uses each iterator byte to XOR one data byte. The group count is computed first
+and the limit is a cap on it; the loop no longer consumes the limit as it runs, which an
+earlier gs2lib revision did. What happens to a last group shorter than 4 bytes depends on
+`allowPartialIteration`; see [Partial last group](#partial-last-group-the-reference-rule).
 
 ### Encryption Limits
 
@@ -218,20 +223,27 @@ The algorithm encrypts only the first N iterations. Each iteration processes 4 b
 | ZLIB | 0x04 | 0x04 (4) | 16 bytes |
 | BZ2 | 0x06 | 0x04 (4) | 16 bytes |
 
-These values come directly from gs2lib's `CEncryption.cpp:159`:
+These values come directly from gs2lib's `CEncryption.cpp:171-175`
+(`setIterationLimitFromCompressionType`):
 ```cpp
-static int limits[] = { 0x02, 0x0C, 0x04, 0x04, 0x06, 0x04 };
-// { type, limit, type, limit, ... }
+{EncryptionCompression::UNCOMPRESSED, 0x0C},
+{EncryptionCompression::ZLIB,         0x04},
+{EncryptionCompression::BZ2,          0x04},
 ```
 
-If a packet exceeds the limit, part of it remains unencrypted.
+An unknown type leaves the previous limit unchanged. The function returns nothing; the older
+`limitFromType` returned an error code for that case. If a packet exceeds the limit, part of
+it remains unencrypted.
 
 ### Compression Types
 
 ```cpp
-#define COMPRESS_UNCOMPRESSED  0x02  // No compression
-#define COMPRESS_ZLIB          0x04  // Zlib (deflate)
-#define COMPRESS_BZ2           0x06  // Bzip2
+// gs2lib CEncryption.h:56-61 (older revisions spelled these COMPRESS_UNCOMPRESSED etc.)
+enum class EncryptionCompression {
+    UNCOMPRESSED = 0x02,  // No compression
+    ZLIB         = 0x04,  // Zlib (deflate)
+    BZ2          = 0x06,  // Bzip2
+};
 ```
 
 ### Outbound Compression Is a Session Contract
@@ -249,8 +261,9 @@ client use different thresholds, given after the table:
 
 The policies agree for every size through 8192 bytes. They differ only above
 this size. This is a wire contract, not only a compression optimization. The
-receiver consumes the type byte and `limitFromType`/`limit_from_type` derives
-the partial-XOR limit from it. Reborn records the distinction in
+receiver consumes the type byte and derives the partial-XOR limit from it
+(`setIterationLimitFromCompressionType` in the current gs2lib, `limitFromType` in earlier
+revisions, `limit_from_type` in Reborn). Reborn records the distinction in
 `reborn_protocol.encryption.CompressionPolicy`, `GAME_COMPRESSION`, and
 `LIST_SERVER_COMPRESSION`.
 
@@ -269,7 +282,7 @@ The reference client has no "zlib if shorter" rule below 48 bytes: it always sen
 there. The send buffer flushes at `0x1000` bytes (`TGraalConnection.cpp:1309,1320,1338`).
 
 The 55 and 8192 limits above are the reference server's GEN_5 send policy
-(gs2lib `CFileQueue.cpp:235-245`: `> 0x2000` bzip2, `> 55` zlib), which Reborn mirrors
+(gs2lib `CFileQueue.cpp:271-281`: `> 0x2000` bzip2, `> 55` zlib), which Reborn mirrors
 for game sessions; only the list-server column is Reborn's own. The open list server's own
 sends go through the same `CFileQueue` thresholds, so it sends bzip2 above 8192 bytes. Any
 receiver accepts all three types, so either policy works on the wire.
@@ -303,8 +316,8 @@ an empty buffer (`CString.cpp:960-976`). The buffer for the inflated data defaul
 bytes (gs2lib `CString.h:170-177`).
 
 On GEN_5 a zlib bundle that needed the DEFLATE retry makes the receiver roll the LCG
-iterator back one step (`server/include/network/IPacketHandler.h:293-301`, gs2lib
-`CEncryption.h:64-65`: "the client falls 1 iteration behind"). A receiver that skips the
+iterator back one step (`server/include/network/IPacketHandler.h:299-307`, gs2lib
+`CEncryption.h:96-97`: "the client falls 1 iteration behind"). A receiver that skips the
 rollback desynchronises the keystream for every later bundle.
 
 ### Outbound bundle rules (reference server)
@@ -312,32 +325,125 @@ rollback desynchronises the keystream for every later bundle.
 These are the gs2lib `CFileQueue.cpp` rules for what goes into one bundle:
 
 - The queue packs normal packets until the bundle holds 0xC000 bytes, and stops adding a
-  packet that would take it past `0xF000 - 6` bytes (`:84-146`). The exception is a first
-  normal packet that is already larger than that: it is added regardless (`:108-114`), and only
+  packet that would take it past `0xF000 - 6` bytes (`:132-182`). The exception is a first
+  normal packet that is already larger than that: it is added regardless (`:134-140`), and only
   the post-compression check (over `0xFFFD` bytes, or `0xFFFC` for GEN_5) drops it
-  (`:186-191`, `:251-256`).
+  (`:222-227`, `:283-288`).
 - A packet that carries raw data is announced by `PLO_RAWDATA` as
   `>> PLO_RAWDATA >> (int)(len + 1) << '\n'`, then the body, then `'\n'`, only when the
-  generation is GEN_5 or lower (`:62,92-104`). On receive, `PLI_RAWDATA` sets a flag, and
+  generation is GEN_5 or lower (`:97-99`, `:104-106`). On receive, `PLI_RAWDATA` sets a flag, and
   the next `GUInt` bytes are taken as one packet without newline splitting
-  (`server/include/network/IPacketHandler.h:315-328,363-368`).
+  (`server/include/network/IPacketHandler.h:321-334`, `:368-374`).
 - After compression the data must fit in `0xFFFC` bytes for GEN_5 (the type byte takes one
   more) or `0xFFFD` bytes for GEN_2 to GEN_4. A larger bundle is dropped with an error and
-  not sent (`:186-191,209-214,251-256`).
+  not sent (`:222-227`, `:246-250`, `:283-288`).
 
-An edge case in the reference client: it scrambles `ceil(len / 4)` blocks (at most 12) for
-an uncompressed (`0x02`) payload but `floor(len / 4)` blocks (at most 4) for a compressed
-one (`Preagonal/FourPlay/quattroplay/src/TGraalConnection.cpp:76-92`). The server XORs
-every byte up to the limit, including a partial final block (gs2lib `CEncryption.cpp:66-87`
-at the pinned `35056f8`). The two differ only for a compressed payload shorter than 16 bytes
-whose length is not a multiple of 4.
+### Partial last group: the reference rule
 
-#### Reported divergence on stock 5.x clients
+The last group of a body can be shorter than 4 bytes. The reference client ciphers it only on
+an uncompressed (`0x02`) frame. On a compressed frame it takes `floor(len / 4)` groups, so a
+tail of 1 to 3 bytes is left clear and a body under 4 bytes is not ciphered at all
+(`Preagonal/FourPlay/quattroplay/src/TGraalConnection.cpp:81-93` for send and `:123-135` for
+receive: `ceil(len / 4)` groups, at most 12, for `0x02`; `floor(len / 4)` groups, at most 4,
+otherwise). The reference server
+now reads what it receives the same way for the client versions that behave like that. This
+is reference behaviour, not a reported divergence.
+
+**The cipher.** gs2lib `CEncryption` decides the group count once per call, for both
+directions (`CEncryption.cpp:76-78` decrypt, `:138-140` encrypt):
+
+```
+groups = allowPartialIteration ? (L + 3) / 4 : L / 4     // ceiling or floor
+if (iterationLimit >= 0) groups = min(groups, iterationLimit)
+```
+
+For each group it steps the generator once (`m_lastIterator = m_iterator;
+m_iterator = m_iterator * 0x8088405 + m_key`, 32-bit wrap) and XORs the group's bytes with the
+little-endian bytes of the new state, clipped to the buffer (`:81-95`, `:143-157`). With the
+flag false the tail group is **not iterated at all**: its 1 to 3 bytes stay clear and the
+state is **not advanced** for it, because the step lives inside the loop. A body shorter than
+4 bytes gets no group and no state change. The flag is a field of the codec
+(`CEncryption.h:103-107`, default `true`) and `reset()` does not touch it (`CEncryption.cpp:36-41`).
+Only GEN_4 and GEN_5 reach this loop (`:70-71`, `:132-133`); GEN_3, GEN_2, GEN_1 and GEN_6
+ignore the flag. The limit is a group cap, set per frame from the compression type
+(12, 4 and 4 groups).
+
+Worked values, for body length `L`. "Groups" is the number of state steps and "clear" the number
+of trailing bytes left unciphered. A compressed frame has a cap of 4 groups. The last two
+columns have no cap (limit -1):
+
+| `L` | flag true, cap 4 | flag false, cap 4 | flag true, no cap | flag false, no cap |
+|---|---|---|---|---|
+| 1 | 1 group, 0 clear | 0 groups, 1 clear | 1 / 0 | 0 / 1 |
+| 3 | 1 / 0 | 0 / 3 | 1 / 0 | 0 / 3 |
+| 4 | 1 / 0 | 1 / 0 | 1 / 0 | 1 / 0 |
+| 5 | 2 / 0 | 1 / 1 | 2 / 0 | 1 / 1 |
+| 15 | 4 / 0 | 3 / 3 | 4 / 0 | 3 / 3 |
+| 16 | 4 / 0 | 4 / 0 | 4 / 0 | 4 / 0 |
+| 17 | 4 / 1 | 4 / 1 | 5 / 0 | 4 / 1 |
+| 100 | 4 / 84 | 4 / 84 | 25 / 0 | 25 / 0 |
+
+With a cap of 4 the flag changes nothing once `L >= 16`, because the cap ends the loop
+first. It matters only for a compressed body shorter than 16 bytes whose length is not a
+multiple of 4. The skipped group does not advance the state, so the next frame starts one
+step earlier than a flag-true peer would. Compressed frames are normally longer than 16 bytes
+(the sender compresses only above 55 bytes), so a frame that tells the two apart is rare.
+
+**Where it applies.** The version range, direction and the raw-frame override are all in
+the server, not in gs2lib's cipher:
+
+- **Versions.** `PlayerClient::handleLogin` clears the flag when the login resolves to
+  GEN_5 and the version id lies in `CLVER_4_0211` to `CLVER_5_12`, inclusive
+  (`server/src/player/PlayerClient.cpp:348-350`). That is the tokens `G3D28095` (4.0211),
+  `G3D09125` (4.034), `G3D17026` (4.042), `G3D26076` (4.110), `G3D20126` (4.208),
+  `G3D22067` (5.07) and `G3D14097` (5.12) (gs2lib `IUtil.cpp:113-120`, `IUtil.h:212-219`). A 5.31x, 3.x, 6.x or 2.x token is outside it, and
+  a token that resolves to `CLVER_UNKNOWN` is outside it too.
+- **Receive only.** The flag is set on the player's input codec, the one `IPacketHandler`
+  decrypts with. The outbound codec belongs to the file queue (`m_fileQueue`), which only
+  gets `setCodec(generation, key)` and so keeps the default `true`
+  (gs2lib `CFileQueue.h:63`, `:75-79`). The server therefore still ciphers the partial tail of
+  a compressed frame it **sends**. What a real 4.x or 5.12 client does with such a tail on
+  a frame it receives is not established by the reference.
+- **Raw frames always round up.** A `0x02` frame is ciphered with the flag forced on, in
+  both directions, by the callers and not by `CEncryption`. On receive,
+  `processPacketBundle` reads the type byte and wraps the decrypt in a save-and-restore of
+  `allowPartialIteration || type == UNCOMPRESSED`
+  (`server/include/network/IPacketHandler.h:288-296`, the override at `:291-292`). On send,
+  `CFileQueue::sendCompress` forces the flag on for an uncompressed frame around its
+  `encrypt` call and restores it afterwards (gs2lib `CFileQueue.cpp:290-293`, `:307`). The
+  flag is therefore effective only for zlib and bzip2 frames. GEN_4 receive always uses
+  the bzip2 limit and does not apply the override (`IPacketHandler.h:275-283`), which is
+  harmless because the flag is only ever cleared for GEN_5.
+- **RC and NC.** RC2 (GEN_5) and NC (GEN_2) logins never touch the flag
+  (`server/src/player/PlayerRC.cpp:143-165`, `PlayerNC.cpp:108-126`).
+
+**Test vectors** (GEN_5 start state `0x04A80B38`, key 7, limit 4, a fresh codec for each
+vector; derived by hand from the loop above and checked with a second implementation, not
+captured from a client). The keystream words, as the state after each group and as the
+little-endian bytes: g1 = `0xD6D1181F` (`1f 18 d1 d6`), g2 = `0xBB7D74A2` (`a2 74 7d bb`),
+g3 = `0x0EA6CF31` (`31 cf a6 0e`), g4 = `0x4D9F4FFC` (`fc 4f 9f 4d`).
+
+| Plaintext | Flag | Ciphertext | Groups | End state |
+|---|---|---|---|---|
+| `41 42 43` | true | `5e 5a 92` | 1 | `0xD6D1181F` |
+| `41 42 43` | false | `41 42 43` | 0 | `0x04A80B38` (unchanged) |
+| `41 42 43 44 45` | true | `5e 5a 92 92 e7` | 2 | `0xBB7D74A2` |
+| `41 42 43 44 45` | false | `5e 5a 92 92 45` | 1 | `0xD6D1181F` |
+| `30`..`3e` (15 bytes) | true | `2f 29 e3 e5 96 41 4b 8c 09 f6 9c 35 c0 72 a1` | 4 | `0x4D9F4FFC` |
+| `30`..`3e` (15 bytes) | false | `2f 29 e3 e5 96 41 4b 8c 09 f6 9c 35 3c 3d 3e` | 3 | `0x0EA6CF31` |
+
+State carries over between frames: after the 5-byte flag-false vector (state `0xD6D1181F`),
+the next frame `57 58 59 5a` with the flag true uses g2 and gives `f5 2c 24 e1`. After the
+5-byte flag-true vector (state `0xBB7D74A2`) the same frame uses g3 and gives
+`66 97 ff 54`.
+
+#### What the squirelworks notes add
 
 **Reported, not verified against a client by us.** Squirelworks' client-analysis notes
 (`protocol/gen5-cipher-step-5x.md`; static reads and a lab proxy) report that the stock
 Windows 5.00r7 and 5.12 clients, and the PowerPC Mac 4.04r2, 4.20r6 and 5.12 builds, follow
-the rule in the reference client above and not the rule in gs2lib:
+the rule of the reference client above. This is the evidence the reference range is built
+on, and the reference now matches it for what the server receives:
 
 | Frame type | Steps the client takes (reported) | Partial last group (1-3 bytes) |
 |---|---|---|
@@ -348,37 +454,21 @@ the rule in the reference client above and not the rule in gs2lib:
 uses one routine per direction with the same rule (static read), and that 5.12 does the
 same on the wire. Per their lab, a proxy that applied the round-down rule to the compressed
 frames let a real 5.00r7 run 130 test cases, and let a real 5.12 play, against a stock
-server. Without it, a short compressed frame desyncs the iterator: a stock server that
-ciphers the partial group differs from these clients on a compressed body under 16 bytes
-whose length is not a multiple of 4. The notes' lab found 64 such frames in a 5.12 session
+server. Without it, a short compressed frame desyncs the iterator: a server that ciphers the
+partial group differs from these clients on a compressed body under 16 bytes whose length is
+not a multiple of 4. The notes' lab found 64 such frames in a 5.12 session
 driven by repetitive chat, all of which inflate under round-down and none under round-up.
-The notes also report that clients choose the frame type by size (4096 bytes or more bzip2,
-48 or more zlib, otherwise raw), so ordinary traffic rarely produces a discriminating
-frame. They say 5.24r3 and later round up like gs2lib.
+They also report that clients choose the frame type by size (4096 bytes or more bzip2, 48 or
+more zlib, otherwise raw), so ordinary traffic rarely produces a discriminating frame, and
+that 5.24r3 and later round up like gs2lib. The range in the reference matches the builds the
+notes name, with one caveat from the token tables: a Mac 5.12 sends `G3D15097`, which gs2lib's
+table does not list (see
+[More tokens reported in the notes](versions-encryption.md#more-tokens-reported-in-the-notes)),
+so it resolves to `CLVER_UNKNOWN` and falls outside the range.
 
-The two sides, as written:
-
-- **Reference, gs2lib at the pinned `35056f8`:** `CEncryption::decrypt` runs one loop for
-  GEN_4 and GEN_5. It steps once at each `i % 4 == 0` while the limit is non-zero, then XORs
-  every byte of the buffer, so a partial last group is ciphered (`CEncryption.cpp:66-87`). The
-  limits per type come from `limitFromType` (`CEncryption.cpp:156-172`: raw 12, zlib 4, bzip2 4,
-  counted in steps).
-- **Reference, GServer-v2 `origin/beta4`:** upstream has since added a per-client switch.
-  `PlayerClient::handleLogin` sets `Encryption.allowPartialIteration = false` when the
-  generation is GEN_5 and the resolved version id lies in `CLVER_4_0211` to `CLVER_5_12`
-  inclusive (`server/src/player/PlayerClient.cpp:347-350`, commit 33d99fb2). The receive path
-  re-enables partial iteration for uncompressed frames only (`IPacketHandler.h:292`, "Uncompressed
-  packets always allow partial iteration"). The gs2lib revision that defines that flag
-  (`9bc1a0fc`, the new pin) is not held locally, so how the cipher uses it, and whether the
-  send direction is covered, was not read. The range matches the builds the notes name, with
-  two caveats from the token tables: a Mac 5.12 sends `G3D15097`, which gs2lib's table does
-  not list (see [More tokens reported in the notes](versions-encryption.md#more-tokens-reported-in-the-notes)),
-  and a token that resolves to `CLVER_UNKNOWN` is outside the range.
-- **Notes:** the client side above.
-
-An implementer who targets stock 5.x clients should treat the round-down compressed rule as
-the likely client behaviour and keep a switch, as the reference now does. A server built on the
-older gs2lib rule ciphers the partial group and, per the notes, would desync on those frames.
+An implementer who targets stock 4.x and 5.x clients should round down on compressed frames
+**received from** those versions and keep a switch, as the reference does. Keeping the
+older behaviour (ciphering the partial group) on receive would desync on those frames.
 
 ## The Magic Constants
 
@@ -427,27 +517,30 @@ class Encryption:
         self.iterator = self.ITERATOR_START[generation]
         self.limit = -1  # -1 = unlimited
         self.multiplier = 0x8088405
+        # False = leave a last group shorter than 4 bytes clear and do not step for it
+        self.allow_partial_iteration = True
 
     def set_limit_from_compression(self, compression_type):
-        # The reference limitFromType leaves the limit unchanged for an unknown type
-        # and reports an error (gs2lib CEncryption.cpp:156-171).
+        # The reference leaves the limit unchanged for an unknown type
+        # (gs2lib CEncryption.cpp:169-185).
         if compression_type in self.LIMITS:
             self.limit = self.LIMITS[compression_type]
 
     def decrypt(self, data):
         result = bytearray(data)
 
-        for i in range(len(data)):
-            if i % 4 == 0:
-                if self.limit == 0:
-                    break
-                self.iterator = (self.iterator * self.multiplier + self.key) & 0xFFFFFFFF
-                if self.limit > 0:
-                    self.limit -= 1
+        n = len(data)
+        groups = (n + 3) // 4 if self.allow_partial_iteration else n // 4
+        if self.limit >= 0:
+            groups = min(groups, self.limit)
 
-            # XOR with corresponding byte of 32-bit iterator (little-endian)
+        for g in range(groups):
+            self.iterator = (self.iterator * self.multiplier + self.key) & 0xFFFFFFFF
+            # XOR with the bytes of the 32-bit iterator (little-endian)
             iterator_bytes = struct.pack('<I', self.iterator)
-            result[i] ^= iterator_bytes[i % 4]
+            for j in range(4):
+                if 4 * g + j < n:
+                    result[4 * g + j] ^= iterator_bytes[j]
 
         return bytes(result)
 
@@ -467,6 +560,8 @@ class Encryption {
         this.key = 0;
         this.iterator = Encryption.ITERATOR_START[generation];
         this.limit = -1;  // -1 = unlimited
+        // false = leave a last group shorter than 4 bytes clear and do not step for it
+        this.allowPartialIteration = true;
     }
 
     setLimitFromCompression(compressionType) {
@@ -479,17 +574,19 @@ class Encryption {
     decrypt(data) {
         const result = new Uint8Array(data);
 
-        for (let i = 0; i < data.length; i++) {
-            if (i % 4 === 0) {
-                if (this.limit === 0) break;
-                // LCG step (keep as unsigned 32-bit)
-                this.iterator = Math.imul(this.iterator, Encryption.MULTIPLIER);
-                this.iterator = (this.iterator + this.key) >>> 0;
-                if (this.limit > 0) this.limit--;
-            }
+        const n = data.length;
+        let groups = this.allowPartialIteration ? Math.ceil(n / 4) : Math.floor(n / 4);
+        if (this.limit >= 0) groups = Math.min(groups, this.limit);
 
-            // XOR with corresponding byte of 32-bit iterator (little-endian)
-            result[i] ^= (this.iterator >>> (8 * (i % 4))) & 0xFF;
+        for (let g = 0; g < groups; g++) {
+            // LCG step (keep as unsigned 32-bit)
+            this.iterator = Math.imul(this.iterator, Encryption.MULTIPLIER);
+            this.iterator = (this.iterator + this.key) >>> 0;
+
+            // XOR with the bytes of the 32-bit iterator (little-endian)
+            for (let j = 0; j < 4 && 4 * g + j < n; j++) {
+                result[4 * g + j] ^= (this.iterator >>> (8 * j)) & 0xFF;
+            }
         }
 
         return result;
@@ -501,22 +598,26 @@ class Encryption {
 }
 ```
 
-### C++ (from GServer-v2 CEncryption.cpp)
+### C++ (from gs2lib CEncryption.cpp)
 
 ```cpp
-// GEN_4 and GEN_5 use the same algorithm
-void CEncryption::decrypt(CString& pBuf) {
-    const uint8_t* iterator = reinterpret_cast<const uint8_t*>(&m_iterator);
+// GEN_4 and GEN_5 use the same algorithm (CEncryption.cpp:73-95)
+void CEncryption::decrypt(CString& buffer) {
+    const auto iterator = reinterpret_cast<const uint8_t*>(&m_iterator);
 
-    for (int32_t i = 0; i < pBuf.length(); ++i) {
-        if (i % 4 == 0) {
-            if (m_limit == 0) return;
-            m_iterator *= 0x8088405;  // LCG multiplier
-            m_iterator += m_key;
-            if (m_limit > 0) m_limit--;
-        }
+    auto iterations = allowPartialIteration ? ((3 + buffer.length()) / 4) : buffer.length() / 4;
+    if (iterationLimit >= 0)
+        iterations = std::min(iterations, iterationLimit);
 
-        pBuf[i] ^= iterator[i % 4];
+    for (size_t i = 0; i < iterations; ++i) {
+        m_lastIterator = m_iterator;
+        m_iterator *= 0x8088405;  // LCG multiplier
+        m_iterator += m_key;
+
+        const auto bufferStart = i * 4;
+        const auto bufferEnd = buffer.length() - bufferStart;
+        for (size_t j = 0; j < 4 && j < bufferEnd; ++j)
+            buffer[bufferStart + j] ^= iterator[j];
     }
 }
 ```
@@ -542,7 +643,7 @@ Let's be clear: this is not secure encryption. It's obfuscation.
 
 3. **Wrong limit interpretation**: Limits are iteration counts (each iteration = 4 bytes), not raw byte counts.
 
-4. **Forgetting the limit check**: You must stop after `limit` iterations.
+4. **Forgetting the limit check**: You must stop after `limit` iterations. Also decide the group count before the loop and keep the partial-tail rule in mind (see [Partial last group](#partial-last-group-the-reference-rule)).
 
 5. **Order of operations**: GEN_5 encrypts *after* compression and prepends the type byte after encrypting. GEN_3 works on individual packets, outside the compressed bundle.
 
@@ -563,6 +664,7 @@ class Gen5Encryption:
         self.key = key
         self.iterator = 0x4A80B38
         self.limit = -1
+        self.allow_partial_iteration = True  # see "Partial last group"
 
     def set_limit_from_compression(self, compression_type):
         if compression_type in self.LIMITS:
@@ -570,15 +672,16 @@ class Gen5Encryption:
 
     def decrypt(self, data):
         result = bytearray(data)
-        for i in range(len(data)):
-            if i % 4 == 0:
-                if self.limit == 0:
-                    break
-                self.iterator = (self.iterator * 0x8088405 + self.key) & 0xFFFFFFFF
-                if self.limit > 0:
-                    self.limit -= 1
+        n = len(data)
+        groups = (n + 3) // 4 if self.allow_partial_iteration else n // 4
+        if self.limit >= 0:
+            groups = min(groups, self.limit)
+        for g in range(groups):
+            self.iterator = (self.iterator * 0x8088405 + self.key) & 0xFFFFFFFF
             iterator_bytes = struct.pack('<I', self.iterator)
-            result[i] ^= iterator_bytes[i % 4]
+            for j in range(4):
+                if 4 * g + j < n:
+                    result[4 * g + j] ^= iterator_bytes[j]
         return bytes(result)
 
 
@@ -587,11 +690,15 @@ def process_incoming_bundle(raw_data, encryption):
     compression_type = raw_data[0]
     encrypted_data = raw_data[1:]
 
-    # Step 2: Set encryption limit based on compression
+    # Step 2: Set encryption limit based on compression. A raw (0x02) frame always
+    # rounds a partial last group up; the flag below only matters for compressed frames.
     encryption.set_limit_from_compression(compression_type)
+    saved = encryption.allow_partial_iteration
+    encryption.allow_partial_iteration = saved or compression_type == 0x02
 
     # Step 3: Decrypt
     decrypted = encryption.decrypt(encrypted_data)
+    encryption.allow_partial_iteration = saved
 
     # Step 4: Decompress
     if compression_type == 0x04:  # ZLIB

@@ -14,13 +14,13 @@ serverside = false
 ```
 
 **Default Value**: two defaults in the reference disagree. `Server::loadNPCServer()` reads
-`serverside` with `.value_or(true)` (`server/src/Server.cpp:975`), so a settings file with
+`serverside` with `.value_or(true)` (`server/src/Server.cpp:978`), so a settings file with
 no `serverside` key loads the NPC server. The `SettingCache` default is `false`
 (`server/include/Server.h:153`), and the shipped
 `bin/servers/default/config/serveroptions.txt:308` sets `serverside = false`
 (upstream `origin/beta4`). The shipped file therefore starts without an NPC server and
 sends links and signs to the client because there is no NPC server
-(`server/src/player/PlayerClient.cpp:1495-1500`). Setting `true` loads the NPC server,
+(`server/src/player/PlayerClient.cpp:1551-1556`). Setting `true` loads the NPC server,
 which changes whether the server sends links and signs clientside.
 `funtimes/config/serveroptions.txt:182` sets `serverside = false`, so that world has no NPC
 server and sends links and signs too. See the source reference below.
@@ -33,11 +33,11 @@ server and sends links and signs too. See the source reference below.
 - Server does NOT send PLO_LEVELLINK packets to clients, **unless** `clientsidelinks = true`,
   or the level is a segment of a bigmap (links are always sent there)
 - Server does NOT send sign data to clients, **unless** `clientsidesigns = true`
-- The modern path (`PlayerClient.cpp:1478-1486`) applies this gate. The original-generation
-  path sends links and signs without the NPC-server conditions (`PlayerClientOriginal.cpp:156`,
-  `:159`), but still only in the branch that sends the board: not when the level was already
-  entered this session or the client's cache is current (`PlayerClientOriginal.cpp:132-137`,
-  `:141-168`)
+- The modern path (`PlayerClient.cpp:1546-1556`) applies this gate. The original-generation
+  path sends links and signs without the NPC-server conditions (`PlayerClientOriginal.cpp:164`,
+  `:167`), but still only in the branch that sends the board: not when the level was already
+  entered this session or the client's cache is current (`PlayerClientOriginal.cpp:139-145`,
+  `:147-176`)
 
 ### When `serverside = false`
 - Server sends PLO_LEVELLINK packets to clients when entering levels
@@ -45,9 +45,9 @@ server and sends links and signs too. See the source reference below.
 - Client must detect when player touches a level link
 - Client must send PLI_LEVELWARP to request the warp
 - `PLI_LEVELWARP` has no permission check. `warptoforall` is read only by the `warpto` chat
-  command (`server/src/player/PlayerClient.cpp:925-961`) and has nothing to do with level links.
+  command (`server/src/player/PlayerClient.cpp:937-973`) and has nothing to do with level links.
   If a warp fails, the server re-warps the player to the current level and then to the
-  `unstickmelevel` location (`PlayerClientPackets.cpp:92-104`)
+  `unstickmelevel` location (`PlayerClientPackets.cpp:99-111`)
 
 ## Client Implementation Requirements
 
@@ -57,7 +57,7 @@ If `serverside = false`, clients must do these tasks:
    - One PLO_LEVELLINK packet per link (`server/src/level/Level.cpp:156-168`). They follow
      the board, layers and heights, and are sent only when the server sends the level's board
      data (first entry, or a cache miss), inside the same branch as the board
-     (`PlayerClient.cpp:1457-1486`)
+     (`PlayerClient.cpp:1518-1557`)
    - Format: "destlevel x y width height destx desty" (space-separated,
      `LevelLink.cpp:71-74`). The destination level name can contain spaces, so a parser takes
      the last six space-separated words as the numeric fields (`LevelLink.cpp:82-98`)
@@ -77,7 +77,7 @@ When you implement level links in GMAP mode:
 
 ## GServer Source Code References
 
-From `GServer-v2/server/src/player/PlayerClient.cpp:1478-1486`:
+From `GServer-v2/server/src/player/PlayerClient.cpp:1548-1556`:
 ```cpp
 // Send links (if applicable).
 // We need to always send map links for bigmaps due to overflow issues that easily occur while waiting for the warp.
@@ -120,11 +120,11 @@ collapse them into a generic notion of "nearby."
 
 **The box only applies to gmaps by default.** `Level::findPlayersInRangeForSync` handles a
 bigmap first: on a bigmap it delivers to the 3x3 grid of levels around the position
-(`findPlayersInRangeForData`, `GServer-v2/server/src/level/Level.cpp:3271-3276`, `:3320-3330`).
+(`findPlayersInRangeForData`, `GServer-v2/server/src/level/Level.cpp:3300-3305`, `:3349-3359`).
 Next comes a fast path: `if (isInsideLevel && !syncInside) { yield every player in
 m_players; return; }`, where `isInsideLevel` is `!isGmap()` and `syncInside` is
 the `syncbydistanceinside` setting, which defaults to **false**
-(`Level.cpp:3278-3287`, `server/include/Server.h:126`). So on an
+(`Level.cpp:3307-3316`, `server/include/Server.h:126`). So on an
 ordinary non-gmap level the stock server delivers to every player in the level,
 unfiltered, and never reaches the distance comparison at all. Box-filtering a
 non-gmap level hides events the reference server shows.
@@ -132,8 +132,8 @@ non-gmap level hides events the reference server shows.
 When the function does reach the comparison — on a gmap, or on a non-gmap level
 where an operator enabled `syncbydistanceinside` — it first returns every level player if
 the sync distance covers the whole level (`syncx >= width && syncy >= height`,
-`Level.cpp:3294-3300`). Otherwise it compares each axis
-independently, on tile positions held as floats (`:3306-3307`): `abs(dx) <= syncx && abs(dy) <= syncy`. The audience is then an
+`Level.cpp:3323-3329`). Otherwise it compares each axis
+independently, on tile positions held as floats (`:3335-3336`): `abs(dx) <= syncx && abs(dy) <= syncy`. The audience is then an
 axis-aligned **box**, not a radius or circle. A player at `(syncx, syncy)` from
 the event still counts, even though its Euclidean distance exceeds either
 individual limit. The comparison is inclusive at both boundaries.
@@ -146,8 +146,8 @@ The search iterates the level's own `m_players` set, not a server-wide player
 list. Level-part delivery preserves that membership rule:
 `Server::sendPacketToOneLevelPart` delegates to
 `Level::findPlayersInLevelPart`, which filters the same `m_players` set by map
-cell (`GServer-v2/server/src/Server.cpp:2361-2375`,
-`GServer-v2/server/src/level/Level.cpp:3384-3394`).
+cell (`GServer-v2/server/src/Server.cpp:2385-2401`,
+`GServer-v2/server/src/level/Level.cpp:3413-3423`).
 
 ### Gmap audiences
 
@@ -158,71 +158,71 @@ recipient's cell, `character.mapX`/`mapY`.
 
 | Call | Recipients on a gmap | Source |
 |------|----------------------|--------|
-| `sendPacketToOneLevelPart` | The players in **one cell**: the cell of the position given, which is the sender's cell. Not the 3x3. Clients only. No `PLO_SETACTIVELEVEL` | `server/src/Server.cpp:2361-2375`, `Level.cpp:3384-3394` |
-| `sendPacketToNearby` | The players in the **3x3** around the position, clipped to the grid. No wrapper, because every recipient is in the same `Level` | `Server.cpp:2390-2414`, `Level.cpp:3320-3373` |
-| `sendNonLevelBoundPacketToNearby` | The same 3x3, `PlayerClient` only, never wrapped | `Server.cpp:2377-2388` |
-| `sendPacketToAll` | Every connection except the NPC-server player | `Server.cpp:2329-2342` |
+| `sendPacketToOneLevelPart` | The players in **one cell**: the cell of the position given, which is the sender's cell. Not the 3x3. Clients only. No `PLO_SETACTIVELEVEL` | `server/src/Server.cpp:2385-2401`, `Level.cpp:3413-3423` |
+| `sendPacketToNearby` | The players in the **3x3** around the position, clipped to the grid. No wrapper, because every recipient is in the same `Level` | `Server.cpp:2416-2440`, `Level.cpp:3349-3402` |
+| `sendNonLevelBoundPacketToNearby` | The same 3x3, `PlayerClient` only, never wrapped | `Server.cpp:2403-2414` |
+| `sendPacketToAll` | Every connection except the NPC-server player | `Server.cpp:2353-2366` |
 
-The 3x3 box is inclusive and clipped to `0..size-1` (`Level.cpp:3340-3345`). The wrapper
+The 3x3 box is inclusive and clipped to `0..size-1` (`Level.cpp:3369-3374`). The wrapper
 in `sendPacketToNearby` exists for a bigmap level that is not a gmap (below).
 
 **Sent to the 3x3** (client packet, handler): `PLI_BOARDMODIFY` on a gmap as `PLO_BOARDMODIFY2`
-(`PlayerClientPackets.cpp:132`), `PLI_SHOWIMGPLAYER` (`:816`), `PLI_HITOBJECTS` (`:1049`),
+(`PlayerClientPackets.cpp:139`), `PLI_SHOWIMGPLAYER` (`:823`), `PLI_HITOBJECTS` (`:1063`),
 `PLI_SHOOT` and `PLI_SHOOT2` (`:1374-1379`, `:1423-1428` at origin/beta4), and the `gr.attr` trigger hack, which
-sets a player attribute prop (`:1244-1255`). NPC props, show-image and move packets also go
-to the 3x3 around the NPC (`NPC.cpp:263`, `:302`, `:584`, `:588`, `:1671`), and so does the
-props packet of a new NPC (`Server.cpp:1587-1591`) and the carried-NPC props
-(`PlayerClient.cpp:1581`). The relay of `PLI_HITOBJECTS` carries player id 0 when the client
-names an NPC (`PlayerClientPackets.cpp:1029`).
+sets a player attribute prop (`:1258-1269`). NPC props, show-image and move packets also go
+to the 3x3 around the NPC (`NPC.cpp:263`, `:302`, `:624`, `:628`, `:1740`), and so does the
+props packet of a new NPC (`Server.cpp:1606-1610`) and the carried-NPC props
+(`PlayerClient.cpp:1637`). The relay of `PLI_HITOBJECTS` carries player id 0 when the client
+names an NPC (`PlayerClientPackets.cpp:1043`).
 
 **Sent to one cell** (the sender's): `PLI_BOMBADD` (only when there is no NPC server),
 `PLI_BOMBDEL` (relayed regardless of NPC-server presence), `PLI_HORSEADD`, `PLI_HORSEDEL`,
 `PLI_ARROWADD`, `PLI_FIRESPY`, `PLI_THROWCARRIED`,
 `PLI_ITEMADD`, `PLI_ITEMDEL`, `PLI_BADDYPROPS`, `PLI_BADDYADD`, `PLI_EXPLOSION` and the
-`PLO_TRIGGERACTION` relay (`PlayerClientPackets.cpp:237`, `:248`, `:261`, `:279`, `:301`,
-`:322`, `:334`, `:379`, `:389`, `:515`, `:573`, `:856`, `:1311`). The audience is the cell
+`PLO_TRIGGERACTION` relay (`PlayerClientPackets.cpp:244`, `:255`, `:268`, `:286`, `:308`,
+`:329`, `:341`, `:386`, `:396`, `:522`, `:580`, `:863`, `:1325`). The audience is the cell
 the sender stands in when the packet arrives, not the cell where a thrown bomb lands.
 
 **Sent to everyone**: nickname, head image and player-list status
-(`PlayerProps.cpp:203`, `:419`, `:1001`, relayed through `sendPacketToAll` at
-`PlayerProps.cpp:1239-1241`). Other player props go to the 3x3 through
-`sendNonLevelBoundPacketToNearby` (`:1243-1244`).
+(`PlayerProps.cpp:203`, `:420`, `:962`, relayed through `sendPacketToAll` at
+`PlayerProps.cpp:1204-1206`). Other player props go to the 3x3 through
+`sendNonLevelBoundPacketToNearby` (`:1208-1209`).
 
 **The player exchange** (`JOINLEAVELVL`) uses the sync box, not the 3x3: see
 [GMAP](gmap.md#range-on-entry-and-hop). The leave notice does not. It goes to the 3x3
 with `sendPacketToNearby` and the leaving player receives the matching notices from the sync
-box (`PlayerClient.cpp:1388-1396`). Before `enterLevel` calls `leaveLevel`, `warp` stores the
+box (`PlayerClient.cpp:1448-1456`). Before `enterLevel` calls `leaveLevel`, `warp` stores the
 destination's local pixels and sets the cell to the destination cell for a gmap destination,
-or (0,0) for a non-gmap destination (`PlayerClient.cpp:1246-1274`). On the old level, the leave
+or (0,0) for a non-gmap destination (`PlayerClient.cpp:1277-1313`). On the old level, the leave
 is therefore recorded and announced around the destination cell and position for a gmap
 destination, or cell (0,0) plus the destination's local position for a non-gmap destination
-(`PlayerClient.cpp:1361-1362`, `:1390-1392`). `leaveLevel` returns early when the old gmap has
-no sub-level at that cell, in which case no leave is recorded or announced (`:1356-1359`).
+(`PlayerClient.cpp:1421-1422`, `:1450-1452`). `leaveLevel` returns early when the old gmap has
+no sub-level at that cell, in which case no leave is recorded or announced (`:1416-1419`).
 This was read, not run.
 
 **A bigmap level that is not a gmap** is separate. Each level is its own `Level`, and
 `findPlayersInRangeForData` takes the players of the nine neighbour levels from the `maps`
 grid. `sendPacketToNearby` then wraps the packet in `PLO_SETACTIVELEVEL {source level}` and
 `PLO_SETACTIVELEVEL {recipient level}`, skips recipients below client 2.01, and skips all of
-them when `sendtonearbybigmaplevels` is false (default true, `Server.cpp:2402-2412`,
+them when `sendtonearbybigmaplevels` is false (default true, `Server.cpp:2428-2438`,
 `Server.h:128`). pygserver does not model bigmap adjacency.
 
 ### Explosion damage uses a plus, and only targets NPCs
 
 **`Level::addExplosion` returns immediately when there is no NPC server.** The
 guard `if (!m_server->hasNPCServer()) return;` is the first statement of the
-function (`GServer-v2/server/src/level/Level.cpp:2230-2231`), and the informing
-overload carries the same guard (`:2218-2219`). A server without an NPC server
+function (`GServer-v2/server/src/level/Level.cpp:2247-2248`), and the informing
+overload carries the same guard (`:2235-2236`). A server without an NPC server
 therefore does no server-side explosion handling for any target type, and sends
 no `PLO_EXPLOSION`. Everything below describes the NPC-server case only.
 
 `Level::addExplosion` does **not** use either audience shape. It constructs a
 vertical rectangle 32 pixels wide and `(1 + 2r) * 32` pixels high, and a horizontal rectangle
 `(1 + 2r) * 32` pixels wide and 32 pixels high. The level uses 16 pixels per tile
-(`server/include/level/Level.h:452-454`), so each strip is **two tiles wide** and `2 * (1 + 2r)`
+(`server/include/level/Level.h:454-456`), so each strip is **two tiles wide** and `2 * (1 + 2r)`
 tiles long. Their union is a **plus/cross**, and NPCs intersecting either strip
 (`findIntersectingNPCsForEvent`) receive `hurtAndPush`
-(`GServer-v2/server/src/level/Level.cpp:2252-2264`).
+(`GServer-v2/server/src/level/Level.cpp:2269-2281`).
 
 That code only searches NPC collision results. The reference server applies no
 server-side explosion damage there to players or baddies. It relies on client
@@ -238,9 +238,9 @@ client-originated NPC mutation operations before parsing their payload:
 
 | Handler | Early-return source |
 |---------|---------------------|
-| `msgPLI_NPCPROPS` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:189-193` |
-| `msgPLI_PUTNPC` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:754-758` |
-| `msgPLI_NPCDEL` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:783-787` |
+| `msgPLI_NPCPROPS` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:196-200` |
+| `msgPLI_PUTNPC` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:761-765` |
+| `msgPLI_NPCDEL` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:790-794` |
 
 The packets return `Handled`, but no mutation occurs. Treating that return as
 authorization would let the client and NPC server disagree about ownership.
@@ -250,7 +250,7 @@ authorization would let the client and NPC server disagree about ownership.
 The server compares the current chat value before assignment. An unchanged
 value exits without firing the player-chat event. A change to the empty
 string continues through `processChat` and can queue `PLAYERCHATS`
-(`GServer-v2/server/src/player/PlayerProps.cpp:423-448`).
+(`GServer-v2/server/src/player/PlayerProps.cpp:424-449`).
 
 Implementations must therefore distinguish **empty** from **absent**. Empty is
 a present chat property that clears a previous value and fires the change

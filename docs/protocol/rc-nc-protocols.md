@@ -20,9 +20,9 @@ computes `m_type = (1 << readGChar())`:
 | Legacy game client | 0 | `PLTYPE_CLIENT` (1<<0) | GEN_2, or GEN_3 when the version token is unknown |
 | Game client 2.19–2.21, 3.0–3.01 | 4 | `PLTYPE_CLIENT2` (1<<4) | GEN_4 |
 | Game client 2.22 and later | 5 | `PLTYPE_CLIENT3` (1<<5) | GEN_5 |
-| Web client | 8 | `PLTYPE_WEB` (1<<8) | GEN_1 (`PlayerClient.cpp:312-315`) |
+| Web client | 8 | `PLTYPE_WEB` (1<<8) | GEN_1 (`PlayerClient.cpp:313-316`) |
 | Legacy RC | 1 | `PLTYPE_RC` (1<<1) | **GEN_2** |
-| NPC-server | 2 | `PLTYPE_NPCSERVER` (1<<2) | internal connection to the server's own NPC-server (`PlayerLogin.cpp:76-77`) |
+| NPC-server | 2 | `PLTYPE_NPCSERVER` (1<<2) | internal connection to the server's own NPC-server (`PlayerLogin.cpp:96-97`) |
 | NC | 3 | `PLTYPE_NC` (1<<3) | **GEN_2** |
 | RC2 (modern) | 6 | `PLTYPE_RC2` (1<<6) | GEN_5 |
 
@@ -44,10 +44,10 @@ An unknown login type has two halves, one in each layer:
    `PLTYPE_ANYRC` (RC, RC2), `PLTYPE_ANYNC` or `PLTYPE_NPCSERVER`. Any other byte, including 7
    (`PLTYPE_EXTERNAL`, which belongs to no class), logs "New login, but unknown player type"
    and returns `Failed`, which disconnects. No player is created and nothing is
-   sent back (`PlayerLogin.cpp:62-82`, `PlayerLogin.cpp:51-58`).
+   sent back (`PlayerLogin.cpp:81-102`, `PlayerLogin.cpp:70-77`).
 2. **The per-class generation switch picks a cipher from the byte.** Each handler has a
    `default:` arm: `PlayerRC.cpp:152-154` (shared with `PLTYPE_RC2`, GEN_5),
-   `PlayerNC.cpp:113-114` (shared with `PLTYPE_NC`, GEN_2) and `PlayerClient.cpp:308-311`
+   `PlayerNC.cpp:113-114` (shared with `PLTYPE_NC`, GEN_2) and `PlayerClient.cpp:309-312`
    (shared with `PLTYPE_CLIENT3`, GEN_5). Dispatch has already filtered the byte
    by then, so the only value that reaches each `default:` is the case it shares. An unknown byte never gets
    a default cipher in practice.
@@ -70,15 +70,15 @@ Many implementations use the wrong format for this part. NC negotiates
   `gchar(type=3)` + 8-byte version + `gchar(len)+account` + `gchar(len)+password` + identity
   string (**no key byte**).
 - NC logins never receive `PLO_PLAYERPROPS`. The first server packet is
-  `PLO_SIGNATURE (25)`, a `gchar(73)` body (`Player.cpp:746`). A client should latch
+  `PLO_SIGNATURE (25)`, a `gchar(73)` body (`Player.cpp:758`). A client should latch
   "authenticated" on the first packet received. See [NC login sequence](#nc-login-sequence).
 - NC login, like RC login, is gated on the account being in the `staff` config list
   **and** matching `adminIpRange`: `Player::sendLogin` rejects when
-  `!isStaff() || !isAdminIp()` (`GServer-v2/server/src/player/Player.cpp:685-695`).
+  `!isStaff() || !isAdminIp()` (`GServer-v2/server/src/player/Player.cpp:697-707`).
   `PLPERM_NPCCONTROL` does **not** gate the connection. That right decides only
   whether an RC session is auto-offered the NPC-server address
   (`server/src/npcserver/NPCServer.cpp:125`) and whether an already-connected NC session is killed when
-  the right is revoked (`server/src/player/packets/PlayerRCPackets.cpp:913-918`). An account holding the
+  the right is revoked (`server/src/player/packets/PlayerRCPackets.cpp:928-933`). An account holding the
   right but absent from `staff` is still rejected.
 
 RC2, by contrast, stays on **GEN_5** (with the per-packet key byte and compression-type
@@ -96,14 +96,14 @@ Which packets use which is **not** symmetric. Per packet, at `origin/beta4`:
 
 | Packet | Scheme |
 |--------|--------|
-| PLI_RC_SERVEROPTIONSSET (52) | `guntokenizeI()` (`PlayerRCPackets.cpp:81`) |
-| PLO_RC_SERVEROPTIONSGET (76), PLO_RC_FOLDERCONFIGGET (77) | `string::toCSV` (`PlayerRCPackets.cpp:51`, `:144`) |
-| PLI_RC_FOLDERCONFIGSET (54), PLI_RC_PLAYERRIGHTSSET (84) folders | `string::fromCSV` (`PlayerRCPackets.cpp:168`, `:889`) |
-| PLO_RC_PLAYERRIGHTSGET (62) folders, PLO_RC_FILEBROWSER_DIRLIST (65) | `string::toCSV` (`PlayerRCPackets.cpp:827`, `:1095`) |
-| PLI_NC_NPCSCRIPTSET (109) | `guntokenize()`, the only script upload that does (`PlayerNCPackets.cpp:219`) |
-| PLI_NC_CLASSADD (113), PLI_NC_NPCADD (111), PLI_NC_NPCFLAGSSET (110) | `string::fromCSV` (`PlayerNCPackets.cpp:470`, `:371`, `:256`) |
-| PLO_NC_NPCATTRIBUTES (157), PLO_NC_NPCSCRIPT (160), PLO_NC_NPCFLAGS (161), PLO_NC_CLASSGET (162) | `string::toCSV` (`PlayerNCPackets.cpp:57`, `:126`, `:204`, `:452`) |
-| PLO_NC_LEVELDUMP (164), PLO_NC_LEVELLIST (80) | `gtokenize()` (`PlayerNCPackets.cpp:553`, `:735`) |
+| PLI_RC_SERVEROPTIONSSET (52) | `guntokenizeI()` (`PlayerRCPackets.cpp:87`) |
+| PLO_RC_SERVEROPTIONSGET (76), PLO_RC_FOLDERCONFIGGET (77) | `string::toCSV` (`PlayerRCPackets.cpp:57`, `:150`) |
+| PLI_RC_FOLDERCONFIGSET (54), PLI_RC_PLAYERRIGHTSSET (84) folders | `string::fromCSV` (`PlayerRCPackets.cpp:174`, `:904`) |
+| PLO_RC_PLAYERRIGHTSGET (62) folders, PLO_RC_FILEBROWSER_DIRLIST (65) | `string::toCSV` (`PlayerRCPackets.cpp:842`, `:1110`) |
+| PLI_NC_NPCSCRIPTSET (109) | `guntokenize()`, the only script upload that does (`PlayerNCPackets.cpp:221`) |
+| PLI_NC_CLASSADD (113), PLI_NC_NPCADD (111), PLI_NC_NPCFLAGSSET (110) | `string::fromCSV` (`PlayerNCPackets.cpp:472`, `:373`, `:258`) |
+| PLO_NC_NPCATTRIBUTES (157), PLO_NC_NPCSCRIPT (160), PLO_NC_NPCFLAGS (161), PLO_NC_CLASSGET (162) | `string::toCSV` (`PlayerNCPackets.cpp:57`, `:128`, `:206`, `:454`) |
+| PLO_NC_LEVELDUMP (164), PLO_NC_LEVELLIST (80) | `gtokenize()` (`PlayerNCPackets.cpp:555`, `:737`) |
 
 NPC ids are **GINT3** (3 bytes) throughout both sub-protocols.
 
@@ -125,17 +125,17 @@ NPC ids are **GINT3** (3 bytes) throughout both sub-protocols.
 | PLI_RC_PRIVADMINMESSAGE | 64 | `gshort(playerId)` + raw message |
 | PLI_RC_SERVERFLAGSGET | 68 | *(empty)* |
 | PLI_RC_SERVERFLAGSSET | 69 | `gshort(count)` then ×count `gchar(len)+flag[=value]` |
-| PLI_RC_ACCOUNTADD | 70 | `gchar(len)+acc` + `gchar(len)+pass` + `gchar(len)+email` + `gchar(banned)` + `gchar(loadOnly)` + `gchar(adminlvl)` + `gchar(len)+adminWorlds` + `gchar(len)+banReason`, all read unconditionally; pass, adminlvl and adminWorlds are discarded, banned and banReason apply only with `PLPERM_BAN` (`PlayerRCPackets.cpp:412-429`) |
+| PLI_RC_ACCOUNTADD | 70 | `gchar(len)+acc` + `gchar(len)+pass` + `gchar(len)+email` + `gchar(banned)` + `gchar(loadOnly)` + `gchar(adminlvl)` + `gchar(len)+adminWorlds` + `gchar(len)+banReason`, all read unconditionally; pass, adminlvl and adminWorlds are discarded, banned and banReason apply only with `PLPERM_BAN` (`PlayerRCPackets.cpp:419-436`) |
 | PLI_RC_ACCOUNTDEL | 71 | raw account |
 | PLI_RC_ACCOUNTLISTGET | 72 | `gchar(len)+nameMask` + `gchar(len)+conditions` (empty → `*`) |
-| PLI_RC_RESPAWNSET / HORSELIFESET / APINCREMENTSET / BADDYRESPAWNSET | 55-58 | deprecated no-ops (`PlayerRCPackets.cpp:176-198`) |
-| PLI_RC_PLAYERPROPSGET | 59 | deprecated no-op (`PlayerRCPackets.cpp:200-204`) |
-| PLI_RC_PLAYERPROPSSET | 60 | `gshort(playerId)` + player props (`PlayerRCPackets.cpp:206-231`) |
+| PLI_RC_RESPAWNSET / HORSELIFESET / APINCREMENTSET / BADDYRESPAWNSET | 55-58 | deprecated no-ops (`PlayerRCPackets.cpp:182-204`) |
+| PLI_RC_PLAYERPROPSGET | 59 | deprecated no-op (`PlayerRCPackets.cpp:206-210`) |
+| PLI_RC_PLAYERPROPSSET | 60 | `gshort(playerId)` + player props (`PlayerRCPackets.cpp:212-237`) |
 | PLI_RC_LISTRCS / DISCONNECTRC / APPLYREASON | 65-67 | deprecated, ignored |
 | PLI_RC_PLAYERPROPSGET2 | 73 | `gshort(playerId)` |
 | PLI_RC_PLAYERPROPSGET3 | 74 | `gchar(len)+account` |
-| PLI_RC_PLAYERPROPSRESET | 75 | raw account; resets the account and boots the player (`PlayerRCPackets.cpp:556-613`) |
-| PLI_RC_PLAYERPROPSSET2 | 76 | `gchar(len)+account` + player props (`PlayerRCPackets.cpp:615-654`) |
+| PLI_RC_PLAYERPROPSRESET | 75 | raw account; resets the account to `(defaultaccount)` and boots the player (`PlayerRCPackets.cpp:563-628`). It saves the account's community name, online seconds, comments, email, admin IP range, admin rights and folder list before the reset and puts them back after it (`:588-613`); upstream `580991c0` added the first four to the kept set. An online player gets `PLO_DISCMESSAGE` "Your account was reset by <rc>" and is deleted without saving (`:615-621`) |
+| PLI_RC_PLAYERPROPSSET2 | 76 | `gchar(len)+account` + player props (`PlayerRCPackets.cpp:630-669`) |
 | PLI_RC_ACCOUNTGET | 77 | raw account |
 | PLI_RC_ACCOUNTSET | 78 | `gchar(len)+acc` + `gchar(len)+pass` + `gchar(len)+email` + `gchar(banned)` + `gchar(loadOnly)` + `gchar(adminlvl)` + `gchar(len)+world` + `gchar(len)+banReason` |
 | PLI_RC_CHAT | 79 | raw message |
@@ -150,13 +150,13 @@ NPC ids are **GINT3** (3 bytes) throughout both sub-protocols.
 | PLI_RC_FILEBROWSER_CD | 90 | raw folder |
 | PLI_RC_FILEBROWSER_END | 91 | *(empty)* |
 | PLI_RC_FILEBROWSER_DOWN | 92 | raw filename |
-| PLI_RC_FILEBROWSER_UP | 93 | `gchar(len)+filename` + raw file data |
+| PLI_RC_FILEBROWSER_UP | 93 | `gchar(len)+filename` + raw file data. Empty data is answered with `PLO_RC_FILEBROWSER_MESSAGE (67)` "No data received for <path>" and nothing is written (`PlayerRCPackets.cpp:1302-1320`). One trailing `\n` is removed from the data before it is written or appended (`:1354-1357`); a large file is collected in memory between `PLI_RC_LARGEFILESTART` and `END` and each chunk gets the same trim (`:1358-1371`). Upstream `6e8f1498` fixed the mangling of large uploads |
 | PLI_RC_FILEBROWSER_MOVE | 96 | `gchar(len)+destDir` + raw filename |
 | PLI_RC_FILEBROWSER_DELETE | 97 | raw filename |
 | PLI_RC_FILEBROWSER_RENAME | 98 | `gchar(len)+oldName` + `gchar(len)+newName` |
-| PLI_RC_LARGEFILESTART / LARGEFILEEND | 155 / 156 | raw filename; the upload data arrives between them (`PlayerRCPackets.cpp:1523-1565`) |
-| PLI_RC_FOLDERDELETE | 160 | raw folder path (`PlayerRCPackets.cpp:1567`) |
-| PLI_NPCSERVERQUERY | 94 | `gshort(playerId)` + raw message. Only `"location"` is handled: it replies with `PLO_NPCSERVERADDR`. Anything else is logged. Ignored when the server has no NPC-server (`PlayerRCPackets.cpp:1590-1604`) |
+| PLI_RC_LARGEFILESTART / LARGEFILEEND | 155 / 156 | raw filename; the upload data arrives between them (`PlayerRCPackets.cpp:1549-1591`) |
+| PLI_RC_FOLDERDELETE | 160 | raw folder path (`PlayerRCPackets.cpp:1593`) |
+| PLI_NPCSERVERQUERY | 94 | `gshort(playerId)` + raw message. Only `"location"` is handled: it replies with `PLO_NPCSERVERADDR`. Anything else is logged. Ignored when the server has no NPC-server (`PlayerRCPackets.cpp:1616-1630`) |
 
 ### RC — PLO (server → client)
 
@@ -174,7 +174,7 @@ NPC ids are **GINT3** (3 bytes) throughout both sub-protocols.
 | PLO_RC_FILEBROWSER_MESSAGE | 67 | raw status text |
 | PLO_RC_ACCOUNTLISTGET | 70 | repeated `gstring(accountName)` to end |
 | PLO_RC_PLAYERPROPSGET | 72 | `gshort(playerId)` + `getPropsForRCPacket()` blob (below) |
-| PLO_RC_ACCOUNTGET | 73 | `gstring(name)` + `gstring(password=empty)` + `gstring(email)` + `gchar(banned)` + `gchar(loadOnly)` + `gchar(adminLevel)` + `gstring(adminWorlds)` + `gstring(banLength)` + `gstring(banReason)`; adminLevel is hardcoded 0 and adminWorlds is hardcoded `"main"` (`PlayerRCPackets.cpp:681-689`) |
+| PLO_RC_ACCOUNTGET | 73 | `gstring(name)` + `gstring(password=empty)` + `gstring(email)` + `gchar(banned)` + `gchar(loadOnly)` + `gchar(adminLevel)` + `gstring(adminWorlds)` + `gstring(banLength)` + `gstring(banReason)`; adminLevel is hardcoded 0 and adminWorlds is hardcoded `"main"` (`PlayerRCPackets.cpp:696-704`) |
 | PLO_RC_CHAT | 74 | raw chat/status string |
 | PLO_RC_SERVEROPTIONSGET | 76 | quoted-CSV of serveroptions.txt lines |
 | PLO_RC_FOLDERCONFIGGET | 77 | quoted-CSV of foldersconfig.txt lines |
@@ -204,7 +204,7 @@ them. From 2000/8/19 accounts move to 70 to 78, and 51 to 54 are unused until 20
 them back as server options and folder config. A server that talks to rc133 cannot use the
 later names for 51 to 54. On beta4 these ids are `PLI_RC_SERVEROPTIONSGET/SET` and
 `PLI_RC_FOLDERCONFIGGET/SET` (gs2lib `IEnums.h:81-84`); 55 to 59 are deprecated no-ops there
-(`server/src/player/packets/PlayerRCPackets.cpp:176-204`), so an rc133 client that uses them
+(`server/src/player/packets/PlayerRCPackets.cpp:182-210`), so an rc133 client that uses them
 as live ids gets no reply.
 
 **What the 2004 RC handles from the server** (reported): 13, 16, 30, 35, 37, 55–59, 61–70, 72–74, 76, 77, 79,
@@ -225,7 +225,7 @@ as live ids gets no reply.
 ### RC login sequence (server → client, in order)
 
 `PLO_SIGNATURE (25)` (`gchar(73)`) → `PLO_NEWWORLDMODE` or `PLO_KINGDOMSMODE` (only on
-those server modes; `Player.cpp:753`, `:755-759`) → `PLO_RESETCLIENT (194)` → `PLO_RC_CHAT (74)` motd lines → server-list-connected →
+those server modes; `Player.cpp:758` for the signature, `:760-764`) → `PLO_RESETCLIENT (194)` → `PLO_RC_CHAT (74)` motd lines → server-list-connected →
 "New RC" broadcast → `PLO_STAFFGUILDS (47)` → `PLO_STATUSLIST (180)` →
 `PLO_RC_MAXUPLOADFILESIZE (103)` → player-prop exchange for everyone online →
 "Currently online" chat.
@@ -233,11 +233,11 @@ those server modes; `Player.cpp:753`, `:755-759`) → `PLO_RESETCLIENT (194)` �
 `PLO_NPCSERVERADDR (79)` is **not** part of this sequence. `PlayerRC::sendLogin`
 never calls `sendNCLoginToPlayer`. To get the address, the client sends
 `PLI_NPCSERVERQUERY` with message `"location"` and receives the reply
-(`PlayerRCPackets.cpp:1590-1602`). The server also pushes it unsolicited to every RC
-after `PLI_RC_SERVEROPTIONSSET` (`PlayerRCPackets.cpp:127`) and after a rights change that
-sets `PLPERM_NPCCONTROL` for a connected RC (`PlayerRCPackets.cpp:922`). Clearing it
-disconnects that account's NC session instead (`:913-918`). Reference quirk: the trigger is
-`changed_rights = account.adminRights ^ n_adminRights` (`PlayerRCPackets.cpp:882`), and
+(`PlayerRCPackets.cpp:1616-1628`). The server also pushes it unsolicited to every RC
+after `PLI_RC_SERVEROPTIONSSET` (`PlayerRCPackets.cpp:133`) and after a rights change that
+sets `PLPERM_NPCCONTROL` for a connected RC (`PlayerRCPackets.cpp:937`). Clearing it
+disconnects that account's NC session instead (`:928-933`). Reference quirk: the trigger is
+`changed_rights = account.adminRights ^ n_adminRights` (`PlayerRCPackets.cpp:897`), and
 `account` there is the account of the RC that sets the rights, not the target's. The branch
 runs when the setter's NPCCONTROL bit differs from the new mask, whether or not the target's
 own bit changed. A client that waits for it at login waits forever.
@@ -247,18 +247,18 @@ own bit changed. A client that waits for it at login waits forever.
 `PLO_ADDPLAYER (55)` gives an RC its roster entry for a game player: `gshort(id)`,
 `gchar(len) + account`, then `gchar(20)` + level string, `gchar(53)` + status byte,
 `gchar(0)` + nickname, `gchar(82)` + community name. The layout is the same for every RC
-version (`Player.cpp:789`, `:824-829`, `PlayerClient.cpp:1342-1346`). The level is `getLevelName()`: the gmap
+version (`Player.cpp:801`, `:836-841`, `PlayerClient.cpp:1402-1406`). The level is `getLevelName()`: the gmap
 name for a player on a gmap, and the saved account level before the player enters a level
-(`PlayerClient.cpp:1155-1162`). The status defaults to 0 and the community name to the account
-name (`FlatFileAccountLoader.cpp:539-540`).
+(`PlayerClient.cpp:1167-1174`). The status defaults to 0 and the community name to the account
+name (`FlatFileAccountLoader.cpp:577-578`).
 
 The server sends it again, not only once:
 
 - at stage 4 of a game player's login, to every non-client, non-NC player
-  (`exchangeMyPropsWithOthers`, `PlayerClient.cpp:618`, `Player.cpp:785-832`), with the level the
+  (`exchangeMyPropsWithOthers`, `PlayerClient.cpp:625`, `Player.cpp:797-844`), with the level the
   player saved, before the first warp;
 - at the end of **every** `enterLevel`, to every RC and NC (`PLTYPE_ANYCONTROL`,
-  `PlayerClient.cpp:1341-1347`). This is how an RC learns the current level. A segment hop inside
+  `PlayerClient.cpp:1401-1407`). This is how an RC learns the current level. A segment hop inside
   a gmap is not a level entry and sends nothing;
 - at RC login, one entry for each other online player except NC connections, RCs included,
   in player-list order, after the staff guilds, `PLO_STATUSLIST` and the upload limit
@@ -282,28 +282,28 @@ The server sends it again, not only once:
 | 0x01000 | SETCOMMENTS | 0x02000 | INVISIBLE (never checked) |
 
 Every RC handler below also rejects a connection that is not RC (`isClient()`). Gates, in
-`PlayerRCPackets.cpp`: SETSERVEROPTIONS `:63`, SETFOLDEROPTIONS `:153`, DISCONNECT `:238`,
-UPDATELEVEL `:266`, ADMINMSG `:285` and `:298`, SETSERVERFLAGS `:356`,
-MODIFYSTAFFACCOUNT (account add, delete and set) `:405`, `:439`, `:702`, BAN
-`:425` (inside ACCOUNTADD), `:732`, `:1040`, VIEWATTRIBUTES `:517`, `:545`,
-RESETATTRIBUTES `:562`, SETATTRIBUTES (another player) or SETSELFATTRIBUTES (self) `:213`, `:632`,
-WARPTOPLAYER `:783`, SETRIGHTS (view another account's rights, and set) `:807`, `:842`,
-SETCOMMENTS `:972`. Other gates: MODIFYSTAFFACCOUNT also guards the protected-file checks
-(`PlayerRCPackets.cpp:1267`, `:1317`) and the `/restartserver`, `/reloadserver` and
-`/updateserverhq` RC chat commands (`server/src/Server.cpp:2083-2099`); UPDATELEVEL guards the
-`update level` chat command (`PlayerClient.cpp:1013`) and `/updatelevel` and `/updatelevelall`
-(`Server.cpp:2055`, `:2069`); SETRIGHTS also gates changing another player's gralats when
-`normalAdminsCanChangeGralats` is off (`server/src/player/PlayerProps.cpp:1210`). WARPTO and SUMMON gate the in-game chat commands instead
-(`server/src/player/PlayerClient.cpp:961`, `:980`). NPCCONTROL gates the NPC-server address only.
+`PlayerRCPackets.cpp`: SETSERVEROPTIONS `:69`, SETFOLDEROPTIONS `:159`, DISCONNECT `:244`,
+UPDATELEVEL `:272`, ADMINMSG `:291` and `:304`, SETSERVERFLAGS `:363`,
+MODIFYSTAFFACCOUNT (account add, delete and set) `:412`, `:446`, `:717`, BAN
+`:432` (inside ACCOUNTADD), `:747`, `:1055`, VIEWATTRIBUTES `:524`, `:552`,
+RESETATTRIBUTES `:569`, SETATTRIBUTES (another player) or SETSELFATTRIBUTES (self) `:219`, `:647`,
+WARPTOPLAYER `:798`, SETRIGHTS (view another account's rights, and set) `:822`, `:857`,
+SETCOMMENTS `:987`. Other gates: MODIFYSTAFFACCOUNT also guards the protected-file checks
+(`PlayerRCPackets.cpp:1282`, `:1339`) and the `/restartserver`, `/reloadserver` and
+`/updateserverhq` RC chat commands (`server/src/Server.cpp:2107-2123`); UPDATELEVEL guards the
+`update level` chat command (`PlayerClient.cpp:1025`) and `/updatelevel` and `/updatelevelall`
+(`Server.cpp:2079`, `:2093`); SETRIGHTS also gates changing another player's gralats when
+`normalAdminsCanChangeGralats` is off (`server/src/player/PlayerProps.cpp:1181`). WARPTO and SUMMON gate the in-game chat commands instead
+(`server/src/player/PlayerClient.cpp:973`, `:992`). NPCCONTROL gates the NPC-server address only.
 
-Rights-set rules (`PLI_RC_PLAYERRIGHTSSET`, `PlayerRCPackets.cpp:861-880`): an RC without
+Rights-set rules (`PLI_RC_PLAYERRIGHTSSET`, `PlayerRCPackets.cpp:876-895`): an RC without
 MODIFYSTAFFACCOUNT cannot grant bits 0-19 that it lacks itself, and nobody can strip their own
 MODIFYSTAFFACCOUNT or SETRIGHTS. An RC without MODIFYSTAFFACCOUNT cannot change the
 admin-only server options (`AdminServerOptions`, `server/include/player/PlayerRC.h:27-34`;
-`PlayerRCPackets.cpp:84-105`).
+`PlayerRCPackets.cpp:90-111`).
 
 NC handlers check only `isNC()`. The source marks the missing rights check with
-`TODO(permissions)` (`server/src/player/packets/PlayerNCPackets.cpp:221`).
+`TODO(permissions)` (`server/src/player/packets/PlayerNCPackets.cpp:223`).
 
 ---
 
@@ -333,7 +333,7 @@ NPC ids are GINT3 everywhere.
 | PLI_NC_WEAPONDELETE | 118 | raw weapon name |
 | PLI_NC_CLASSDELETE | 119 | raw class name |
 | PLI_NC_LEVELLISTGET | 150 | empty |
-| PLI_NC_LEVELLISTSET | 151 | `gstring(levels)` (gs2lib `IEnums.h:149`). Sent by the original NPC Control client's level-list editor (reported, not verified against the reference). beta4 declares the id but has no handler (`server/include/network/IPacketHandler.h:139`; `server/src/player/PlayerNC.cpp:30-51`) |
+| PLI_NC_LEVELLISTSET | 151 | `gstring(levels)` (gs2lib `IEnums.h:149`). Sent by the original NPC Control client's level-list editor (reported, not verified against the reference). beta4 declares the id but has no handler (`server/include/network/IPacketHandler.h:140`; `server/src/player/PlayerNC.cpp:30-51`) |
 
 ### NC — PLO (server → client)
 
@@ -371,7 +371,7 @@ reported in squirelworks' client-analysis notes, `tools/npc-control.md` and `pro
   (164) are view-only and can only be saved locally as `.rtf`.
 - **`PLI_NC_NPCADD (111)` types.** The Add NPC dialog offers these types: `OBJECT`, `ANIMAL`,
   `POLICE`, `HORSE`, `BOAT`, `HOUSEC` (reported; the reference accepts any type string,
-  `server/src/player/packets/PlayerNCPackets.cpp:359-422`).
+  `server/src/player/packets/PlayerNCPackets.cpp:361-424`).
 - **`PLO_NC_NPCADD (158)`.** The client accepts the 50/51/52 props in any order and any subset,
   so the level-only update the reference sends on a level change works (the reference sends
   the level-only form at `server/src/object/NPC.cpp:221`).

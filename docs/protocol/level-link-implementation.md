@@ -20,22 +20,22 @@ The server sends **one `PLO_LEVELLINK` packet per link**
 ```
 
 The server sends links only when it also sends the level's board data, that is when the
-client's cached copy is missing or older than the level, and only if one of these holds
-(`server/src/player/PlayerClient.cpp:1457-1482`):
+client's cached copy is missing or older than the level (`server/src/player/PlayerClient.cpp:1518`),
+and only if one of these holds (`:1546-1552`):
 
 - the server has no NPC-server (`serverside = false`), or
 - the `clientsidelinks` option is set, or
 - the level is a sub-level on a bigmap. The server sends links there because a client
   that waits for the warp can run past the level edge and overflow its position
-  (`PlayerClient.cpp:1479-1480`).
+  (`PlayerClient.cpp:1548-1551`).
 
 When an NPC-server is present and none of the other conditions holds, the server tests
-links itself and warps the player (`PlayerClient.cpp:1843-1895`). It skips this on bigmaps
-(`:1855-1859`) and leaves out probable map links (see
+links itself and warps the player (`PlayerClient.cpp:1929-1982`). It skips this on bigmaps
+(`:1941-1945`) and leaves out probable map links (see
 [Edge Link Filtering](#edge-link-filtering)) when the level is on a map. The pre-2.x client
 path sends links without the NPC-server conditions, but only in the branch that sends the
-board (`PlayerClientOriginal.cpp:141-156`); it sends none when the level was already entered
-this session or the client's cache is current (`:132-137`).
+board (`PlayerClientOriginal.cpp:147-171`); it sends none when the level was already entered
+this session or the client's cache is current (`:139-145`).
 
 **Critical Implementation Note**: This data is NOT a GSTRING (length-prefixed string).
 The string runs to the end of the packet; the only newline is the packet terminator
@@ -76,7 +76,7 @@ Every link field is in the **local tile frame** of a single 64×64 level:
 - Numeric `destx` and `desty` are local coordinates in `destlevel`.
   One exception: when `destlevel` ends in `.gmap` or names the gmap level itself, the
   server reads the warp position as gmap-global, with origin (0, 0)
-  (`PlayerClientPackets.cpp:66-69`, `:85-88`). See [GMAP](gmap.md#which-frame-the-wire-carries).
+  (`PlayerClientPackets.cpp:72-75`, `:91-94`). See [GMAP](gmap.md#which-frame-the-wire-carries).
 
 This rule also applies when the source or destination is a GMAP segment. Do not add
 the source segment origin to `x`/`y`, and do not serialize stored world
@@ -90,7 +90,7 @@ For collision, the rectangle is **inclusive on both ends**:
 X values 62, 63 and 64. It does not describe a world span starting at tile 62
 of the whole GMAP.
 
-The server test is `server/src/level/Level.cpp:2541` and `:2566`, which use `>=` and `<=` on both axes on whole-tile positions.
+The server test is `server/src/level/Level.cpp:2558` and `:2583`, which use `>=` and `<=` on both axes on whole-tile positions.
 `pyreborn/client_warp.py` matches it. A half-open test misses the far edge tile
 of every link, so a player who steps onto the last row of a door triggers
 nothing.
@@ -134,7 +134,7 @@ to:
 
 The reference server calls the edge links between segments *probable map links* and
 filters them itself: with an NPC-server present, its own link test skips them on a map
-(`PlayerClient.cpp:1864`). Reborn clients likewise ignore edge links between GMAP segments, because the
+(`PlayerClient.cpp:1950`). Reborn clients likewise ignore edge links between GMAP segments, because the
 GMAP system handles seamless transitions automatically. This client-side practice is
 unverified against the decompiled reference client. The server sends links to clients
 under the conditions in the Packet Structure section, not "for backward compatibility".
@@ -221,7 +221,7 @@ class LevelLinkManager:
     def check_collision(self, player_x, player_y):
         """Check if player is touching any link"""
         for link in self.current_links:
-            # Inclusive on both ends, matching Level.cpp:2541 and :2566.
+            # Inclusive on both ends, matching Level.cpp:2558 and :2583.
             if (link.x <= player_x <= link.x + link.width and
                 link.y <= player_y <= link.y + link.height):
                 return link
@@ -266,10 +266,10 @@ def send_warp_request(connection, link, current_player):
 ### Warp Failure
 
 `PLI_LEVELWARPMOD` is `PLI_LEVELWARP` with a `GInt5` modtime before the position
-(`PlayerClientPackets.cpp:56-58`). If the destination level does not exist or cannot be
+(`PlayerClientPackets.cpp:55-57`). If the destination level does not exist or cannot be
 entered, the server sends `PLO_WARPFAILED` with the level name
-(`PlayerClient.cpp:1211`, `:1294`). It then warps the player back to the current level and,
-if that also fails, to the `unstickmelevel` position (`PlayerClientPackets.cpp:92-104`).
+(`PlayerClient.cpp:1223`, `:1249`, `:1336`). It then warps the player back to the current level and,
+if that also fails, to the `unstickmelevel` position (`PlayerClientPackets.cpp:99-111`).
 A client should expect to stay in, or return to, a level after a failed warp.
 
 ## Common Implementation Pitfalls

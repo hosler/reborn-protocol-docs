@@ -22,12 +22,12 @@ against GServer-v2 beta4.
   relays it to the other players.
 - A peer address is `IPADDR` (prop 30, GINT5 holding a 32-bit address) plus `UDPPORT`
   (prop 31). Both arrive in `PLO_OTHERPLPROPS`.
-- The reference server stores the client's `UDPPORT` (`PlayerProps.cpp:833-841` at
+- The reference server stores the client's `UDPPORT` (`PlayerProps.cpp:834-842` at
   GServer-v2 beta4) and relays both props to nearby players at login
   (`loginPropsClientOthers`, `PlayerProps.h:160`) and whenever `UDPPORT` changes
   (`clientPropsSharedLocal`, `PlayerProps.h:217`). `IPADDR` is the address the server sees
-  on the client's TCP connection (`PlayerClient.cpp:290-294`); a client cannot set it
-  (`PlayerProps.cpp:829-831`). Widths: [player properties](packet-structures.md).
+  on the client's TCP connection (`PlayerClient.cpp:291-295`); a client cannot set it
+  (`PlayerProps.cpp:830-832`). Widths: [player properties](packet-structures.md).
 
 ## Datagram format
 

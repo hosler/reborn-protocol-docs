@@ -150,7 +150,7 @@ The GS1 policy home is `reborn_protocol/gs1/values.py`:
 The server oracle calls `DoublesAreSame()` only from equality and inequality.
 Its relational visitor uses the native operators directly
 (`GServer-v2/server/include/utilities/CommonTypes.h:376-380` and
-`GServer-v2/server/src/scripting/gs1/GS1Visitor.cpp:1295-1307,1322-1342`, at `origin/beta4`).
+`GServer-v2/server/src/scripting/gs1/GS1Visitor.cpp:1284-1296,1322-1342`, at `origin/beta4`).
 The much smaller `2.220446049250313e-16` constant is the separate
 `DoubleIsZero()` threshold used by unary zero testing. It is not the GS1
 comparison epsilon (`GServer-v2/server/include/utilities/CommonTypes.h:371-374`).

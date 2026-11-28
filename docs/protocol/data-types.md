@@ -55,6 +55,58 @@ def encode_gchar(value): return (value + 32) & 0xFF
 def decode_gchar(byte): return (byte - 32) & 0xFF
 ```
 
+#### What the reference writer and reader do with a GCHAR
+
+The reference's one-byte writer **clamps**. `CString::writeGChar` writes
+`(value < 223 ? value : 223) + 32`, so every value from 223 up is sent as byte 255. The stream operators
+`>> (char)` pass a `char` on as an unsigned byte (gs2lib `CString.cpp:1717-1722`,
+`CString.h:331-344`), so a negative value arrives as 256 plus the value and meets the same
+clamp: -1 to -33 all come out as byte 255, while -34 to -128 are written as 222 down to 128
+plus 32. A value above 222 therefore never reaches the wire as written; an implementation
+that needs the wrapped byte must not copy the clamp. `writeGCharUnsafe` adds 32 without the
+clamp and refuses 233, whose byte would be `0x0A`, the packet terminator (`CString.cpp:1724-1731`);
+a few server paths use it for tile coordinates (see
+[one-byte X/Y](#coordinate-frames-in-gmaps)).
+
+The reader is **signed**. `readGChar` subtracts 32 and returns a signed `char`
+(`CString.cpp:1817-1823`, "max 0xDF 223"), so bytes 32 to 159 read as 0 to 127 and bytes 160
+to 255 read as -128 to -33. `readGUChar` is the same call cast to `unsigned char`
+(`CString.h:443-446`) and reads bytes 32 to 255 as 0 to 223. A field the reference declares
+as `readGChar` is therefore negative for a stored byte of 160 or more, and a field declared
+`readGUChar` is not; that is why the same wire byte is a position in one packet and a signed
+delta in another. A parser should use the signedness the reference reader uses for the field.
+
+#### Packets the server relays byte for byte
+
+The reference re-wraps some client packets without decoding the body it forwards:
+it builds `>> (char)PLO_x` (plus the sender id where needed) `<< (pPacket.text() + 1)`, the
+original bytes after the id byte (`server/src/player/packets/PlayerClientPackets.cpp`). Those
+bytes pass through unchanged, so a value the writer's clamp above would have altered, and a
+byte below 32, reach the other players exactly as the sender wrote them. The relays in
+the source are:
+
+| Client packet | Relayed as | Line |
+|---|---|---|
+| `PLI_BOARDMODIFY` | `PLO_BOARDMODIFY` (non-gmap), or `PLO_BOARDMODIFY2` with the map position prefixed (gmap) | `:135`, `:139` |
+| `PLI_BOMBADD` | `PLO_BOMBADD` + sender id, only when no NPC server runs | `:244` |
+| `PLI_BOMBDEL` | `PLO_BOMBDEL` | `:255` |
+| `PLI_HORSEADD` | `PLO_HORSEADD` | `:268` |
+| `PLI_HORSEDEL` | `PLO_HORSEDEL` | `:286` |
+| `PLI_ARROWADD` | `PLO_ARROWADD` + sender id | `:308` |
+| `PLI_FIRESPY` | `PLO_FIRESPY` + sender id | `:329` |
+| `PLI_ITEMDEL` | `PLO_ITEMDEL` | `:396` |
+| `PLI_BADDYHURT` | `PLO_BADDYHURT`, to the level leader only | `:547` |
+| `PLI_SHOWIMGPLAYER` | `PLO_SHOWIMGPLAYER` + sender id | `:823` |
+| `PLI_TRIGGERACTION` | `PLO_TRIGGERACTION` + sender id | `:1325` |
+
+The server still parses these bodies for its own state (bombs, horses, arrows and items
+are tracked from the decoded values), but what it sends on is the original. The packets that
+look similar but are **rebuilt** from decoded values go through the clamp: `PLI_ITEMADD`
+becomes `PLO_ITEMADD` with the positions doubled (`:386`), `PLI_EXPLOSION` becomes
+`PLO_EXPLOSION` (`:862`), and the `PLI_SHOOT` and `PLI_SHOOT2` forms are built by
+`ShootPacketWrapper`. All line numbers are in `PlayerClientPackets.cpp`; the list was read
+from the source, not run.
+
 ### GSHORT: Where It Gets Weird
 
 A GSHORT is 2 bytes. Do not split a 16-bit number into two bytes and add 32 to each.
@@ -298,7 +350,7 @@ encoding.
 
 The one-byte player/NPC `X` and `Y` properties are half-tile coordinates. In the reference
 server they are signed: after removing the +32 wire bias, values `224..255`
-(`halfTile > MAX_LENGTH_BEFORE_OVERFLOW`, `server/include/utilities/CommonTypes.h:535`
+(`halfTile > MAX_LENGTH_BEFORE_OVERFLOW`, `server/include/utilities/CommonTypes.h:544`
 at origin/beta4) are read as `value - 256` (`-32..-1`) before division by two. This is the
 `PropertyTileCoordinate::deserialize` contract
 (`server/src/utilities/PropertySerializers.cpp:499-509` at origin/beta4). The 25396a18
@@ -329,7 +381,7 @@ agrees with the clients for every byte except where noted:
 
 At origin/beta4 since 18cf7639, wire bytes `0xF8`-`0xFF` are +108 to +111.5 tiles and wire
 `0x00` is -16 tiles (`PropertySerializers.cpp:503-506`; the threshold is `> 223`,
-`CommonTypes.h:535`).
+`CommonTypes.h:544`).
 
 - The clients are reported to read the byte **unsigned**: `(byte - 32) / 2`. A byte below
   `0x20` gives a negative value. No byte is read as a signed 8-bit value. Static reads of
@@ -364,7 +416,7 @@ Each byte: color index (+ 32 for encoding)
 
 > The count is **server-policy-dependent, not client-version-dependent**. The reference
 > server's `PropertyColors::getColorCount()` asks `Server::isNewWorldMode()` and returns
-> either 8 or 5 (`server/include/utilities/PropertySerializers.h:793-796`).
+> either 8 or 5 (`server/include/utilities/PropertySerializers.h:795-798`).
 > Therefore, a receiver cannot derive the width from the handshake, and no particular
 > default is normative. A configurable server chooses one width for the world.
 >
@@ -424,7 +476,7 @@ Bit 6 (0x40): HASSPIN
 ```
 Format: GCHAR
 Range: 0-100
-Values: 0 = evil, 100 = good (the server clamps to 0-100, `server/src/player/PlayerProps.cpp:852`)
+Values: 0 = evil, 100 = good (the server clamps to 0-100, `server/src/player/PlayerProps.cpp:853`)
 ```
 
 The reference does not define a "neutral" value. A commonly quoted 20 is not backed by
@@ -451,7 +503,7 @@ wire widths.
 | ID(s) | Field | Encoding | Notes |
 |-------|-------|----------|-------|
 | 0 | IMAGE | GCHAR length + string | Length-prefixed image name |
-| 1 | SCRIPT | GSHORT length + raw bytes | Modern servers may send length 0 |
+| 1 | SCRIPT | GSHORT length + raw bytes | The clientside script, at most `0x705F` bytes, on every generation (`PropertySerializers.cpp:559-562`); empty when the server has none to send |
 | 2-3 | X/Y | GCHAR | Signed **half-tiles** (`pixel / 8`), the same as player X/Y; the sign rule and the writer's range clamp are described under [one-byte X/Y](#coordinate-frames-in-gmaps) (`PropertySerializers.cpp:484-509`) |
 | 4 | POWER | GCHAR | Hit points in half-hearts |
 | 5 | RUPEES | GINT3 | 3-byte value, not a direction byte |
@@ -464,7 +516,7 @@ wire widths.
 | 16 | HURTDXDY | 2 GCHARs | Packed x/y knockback offsets |
 | 17 | ID | GINT3 | NPC identifier |
 | 18 | SPRITE | GCHAR | Sprite + direction packed into one byte |
-| 19 | COLORS | 5 or 8 GCHARs | Sent with the width the server policy picks, as for player colors (`PropertyColors<true>`, `server/include/object/NPC.h:646`). A server **reads** this property as exactly 5 GCHARs regardless of policy (`server/include/utilities/PropertySerializers.h:751`) |
+| 19 | COLORS | 5 or 8 GCHARs | Sent with the width the server policy picks, as for player colors (`PropertyColors<true>`, `server/include/object/NPC.h:664`). A server **reads** this property as exactly 5 GCHARs regardless of policy (`server/include/utilities/PropertySerializers.h:753`) |
 | 20-22 | NICKNAME/HORSEIMAGE/HEADIMAGE | Variable | `HEADIMAGE` uses the preset-id threshold of 100 |
 | 23-32 | SAVE0-SAVE9 | GCHAR | Single-byte save slots |
 | 33 | ALIGNMENT | GCHAR | AP value |

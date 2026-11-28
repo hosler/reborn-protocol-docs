@@ -267,13 +267,13 @@ scripts as `.code` files under its `weblevels` folder:
 - the file is the 8 bytes `GRESCR01` followed by the stored body;
 - the body is the compiled script, DES-ECB encrypted in whole 8-byte blocks with each key byte
   bit-reversed, and the last `length mod 8` bytes are stored in clear;
-- the key is the two `GINT5` words in the header of the script packet, `PLO_WEAPONBYTECODE2
+- the key is the two `GINT5` words in the header of the script packet, `PLO_HEADEREDBYTECODE
   (140)` or `PLO_LOADSCRIPT (197)`, read as little-endian 32-bit words. This is the `desKey` in
   the header CSV described under [`PLO_LOADSCRIPT`](packet-structures.md); it is never
   stored on disk;
 - the CRC32 in the `PLO_LOADSCRIPT` header covers the stored, still encrypted body, and the client
   checks it before decrypting. An expected CRC of 0 skips the comparison and leaves the
-  cache result at "not accepted", so the client asks again with `PLI_UPDATESCRIPT (158)`. A
+  cache result at "not accepted", so the client asks again with `PLI_UPDATEWEAPON (158)`. A
   file that holds only the magic is never accepted.
 
 Older notes in the same folder describe the CRC as covering the plaintext; the notes correct that

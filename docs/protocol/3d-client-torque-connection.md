@@ -91,10 +91,10 @@ reference.
    connection could not be established. The community rebuild resends every 500 ms.
 5. **Send `PLO_SERVERLISTCONNECTED` (190)** after the login. Without it the client's
    "Connecting..." window stays over the 3D view even at login step 6. The reference sends
-   it at login (`server/src/player/PlayerClient.cpp:491`); see
+   it at login (`server/src/player/PlayerClient.cpp:494-496`); see
    [packet structures](packet-structures.md).
 6. **Answer every file request**, with the file or with `PLO_FILESENDFAILED` (30)
-   (`server/src/player/Player.cpp:557`). Login step 6 waits for all of them. The 3D world
+   (`server/src/player/Player.cpp:562`). Login step 6 waits for all of them. The 3D world
    causes many: shapes, textures, terrain files (see the session page).
 
 If step 5 or 6 is missed, the UDP side still links and reaches the control object. The view
