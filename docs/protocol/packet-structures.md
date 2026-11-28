@@ -585,15 +585,24 @@ the action `serverstartparams,<text>` after the first `PLO_SETACTIVELEVEL (156)`
 See [PLO_SETACTIVELEVEL](#plo_setactivelevel-156---set-active-level). A reference server hands it
 to the same action path as any other trigger action.
 
-**Delivery rule** (read from source, not run). After the built-in `gr.*` hacks and the trigger
-dispatcher, an action whose name starts with `server` is consumed when an NPC server runs:
-it becomes a `TRIGGERACTION` event on the control NPC and the packet is not relayed
-(`server/src/player/packets/PlayerClientPackets.cpp:1312-1319`). Without an NPC server it falls
-through to the ordinary path: relayed to the other players in the cell when
-`sendplayertriggers` is on, and an event on the level NPCs at the position when an
-NPC server runs (`:1321-1328`). A script's own `triggeraction` is never consumed: `clientside`
-goes to the nearest player source, anything else is broadcast with `Server::sendTriggerAction`
-to the level (`server/src/scripting/gs1/GS1Commands.cpp:3677-3689`, `server/src/Server.cpp:2024-2032`).
+**Delivery rule** (read from source, not run). In order:
+1. The action name (`actions[0]`) is trimmed and lower-cased (`server/src/player/packets/PlayerClientPackets.cpp:1081-1082`).
+2. The built-in `gr.*` hacks run (some return early), then the trigger dispatcher
+   (`:1312`). It matches the whole name. `serverside,<weapon>,...` raises the trigger-action
+   event on that weapon's server-side script, and `servernpc,<name>,...` on the NPC found by
+   name; both return true even when the target is missing, and both return false (not
+   handled) when no NPC server runs (`server/src/TriggerCommandHandlers.cpp:30-60`, events at
+   `:40` and `:56`).
+3. A name the dispatcher did not handle that starts with `server`, with an NPC server running,
+   becomes a `TRIGGERACTION` event on the control NPC (`PlayerClientPackets.cpp:1313-1319`).
+4. Consume versus relay: with an NPC server every such action is consumed (steps 2 and 3
+   never relay). Otherwise, and for every other name, the packet is relayed to the other
+   players in the cell when `sendplayertriggers` is on, and with an NPC server it also
+   becomes an event on the level NPCs at the position (`:1321-1328`).
+
+A script's own `triggeraction` is a separate path and is never consumed: `clientside` goes to
+the nearest player source, anything else is broadcast with `Server::sendTriggerAction` to the
+level (`server/src/scripting/gs1/GS1Commands.cpp:3677-3689`, `server/src/Server.cpp:2024-2032`).
 
 ### PLI_TAMPERCHECK (39) - Memory Hash Report
 **Trigger**: Client reports hashes of parts of its own memory
