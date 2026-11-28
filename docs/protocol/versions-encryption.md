@@ -99,7 +99,7 @@ The reference comments label the `2.05r2` display entry `CLVER_2_05`; the enum s
 | 58 | `CLVER_4_110` | 4.110 | `G3D26076` |
 | 59 | `CLVER_4_208` | 4.208 | `G3D20126` |
 | 60 | `CLVER_5_07` | 5.07 | `G3D22067` |
-| 61 | `CLVER_5_12` | 5.12 | `G3D14097` |
+| 61 | `CLVER_5_12` | 5.12 | `G3D14097` ([3D client](3d-client-torque-connection.md)) |
 | 62 | `CLVER_5_31x` | 5.31x | `G3D26090` |
 | 63 | `CLVER_6_015` | 6.015 | `G3D3007A` |
 | 64 | `CLVER_6_034` | 6.034/6.035 | `G3D2505C` |
@@ -141,7 +141,7 @@ the pinned gs2lib `clientVersions[]` (`src/IUtil.cpp`) and the GServer-v2 beta4 
 | `G3D03048` | 6.00 beta1 (Windows) | 5 | Not listed | Same |
 | `G3D0108A` | 6.01r1 (Linux) | 5 | Not listed | Same |
 | `G3D19026` | 4.04r2 (Linux); Windows 4.04r2 sends the listed `G3D17026` (`CLVER_4_042`) | 5 | Not listed | Same |
-| `G3D27076` | 4.20r6 (Mac) | 5 | Not listed | Same |
+| `G3D27076` | 4.10r2 and 4.11 (Mac, PowerPC). An earlier revision of this page said 4.20r6 (Mac); see the correction below | 5 | Not listed | Same |
 | `G3D22126` | 4.20 (Linux, both builds); Windows 4.20r8 sends the listed `G3D20126` (`CLVER_4_208`) | 5 | Not listed | Same |
 
 The only local corroboration for any of the six unlisted tokens is weak: a third-party
@@ -175,6 +175,95 @@ date stamps: 3.04 sends `G3D03014`, which the reference lists as `CLVER_3_041`
 
 Source: squirelworks' client-analysis notes (`protocol/login-tokens-3x-7x.md`,
 `protocol/v5v6-lab-play.md` and `protocol/client-versions.md`).
+
+#### Correction: `G3D27076` is not the Mac 4.20r6
+
+An earlier revision of this page labelled `G3D27076` "4.20r6 (Mac)". The sources reported
+below say that label was wrong. The archive copy that carries the "4.20r6" name is a Mac
+PowerPC binary built on 2006-09-19, three days after the Linux 4.11. It is also the
+build offered for download in November 2006, when 4.11 was current, and the Mac 4.10r2
+(built 2006-08-22) sends the same token, so a server cannot tell those two Mac builds apart
+by token. The token's own date stamp (27 July 2006) fits the 4.1x era. The Mac 4.20r6 is a
+different binary (built 2006-12-21, the day of the Linux 4.20r6) and would send `G3D21126`.
+Evidence grade: `G3D27076` for the 4.11 Mac was **seen on the wire** in the author's
+emulated-lab run and read from the binary; `G3D21126` is **inferred** (listed in the
+author's token notes and matching the build-date rule, but neither read from the binary nor
+seen on the wire; the author's token map tags it as read from the binary, while the
+reproduction repository's README for that build says it was not read). Source: squirelworks'
+client-analysis notes (`version-profiles/version-token-map.tsv`) and the README files of the
+4.11 Mac and 4.20r6 Mac build folders in squirelworks' client-reproduction repository. Not
+verified against the reference.
+
+#### More tokens reported in the notes
+
+The same notes and the build folders of squirelworks' client-reproduction repository list further tokens. Evidence
+grades, as the author reports them:
+
+- **seen**: the token was observed on the wire from a real client in the author's lab.
+- **read**: read as a string or immediate from the client binary; not run.
+- **inferred**: derived from a build-date rule or an archive listing only.
+- **table**: found in a server's version table or script, with no client measured.
+
+All of it is the author's report and none of it is verified against the reference.
+"Pinned table" is the gs2lib `clientVersions[]` at `35056f8`, the revision the rest of this
+page cites (`IUtil.cpp`); every token below is **not** in it, apart from the rows marked
+"listed". `origin/beta4` has since moved its gs2lib pin to `9bc1a0fc`
+(`server/CMakeLists.txt:270` at origin/beta4). That revision
+is not held locally, so its table was not read. Check `IUtil.cpp` at the new pin before
+treating a token as absent.
+
+| Token | Build (reported) | Evidence | Pinned table |
+|---|---|---|---|
+| `G3D27015` | 3.151 (Linux) | read | Not listed |
+| `G3D11125` | 4.03r1 (Linux) | read | Not listed |
+| `G3D18026` | 4.04r2 (Mac) | seen | Not listed |
+| `G3D28076` | 4.10r2 and 4.11 (Linux, one shared token) | read | Not listed |
+| `G3D27076` | 4.10r2 and 4.11 (Mac) | seen, read | Not listed |
+| `G3D21126` | 4.20r6 (Mac) | inferred | Not listed |
+| `G3D15097` | 5.12 (Mac) | seen | Not listed |
+| `G3D26090` | 5.30r3, 5.31r4, **6.00r2, 6.00r4** (Windows) | seen, read | Listed as `CLVER_5_31x` only |
+| `G3D28090` | 6.00 beta, June 2011 (Linux x86 and x64) | read | Not listed |
+| `G3D27090` | 6.004 (Mac, June 2011 beta) | read | Not listed |
+| `G3D3107A` | 6.015 (Mac) | read | Not listed |
+| `G3D0208A` | an iOS "Classic+" app, 1.13 | read | Not listed |
+| `GNW08011` | NewMain 24 and 26 | seen, read | Not listed |
+| `GNW23090` | 1.40 (two builds) | read | Not listed |
+| `G2N29070` | NewWorld 1.39 | table | Not listed |
+| `GNW28020` | "1.33 rev" (platform unestablished) | table | Not listed |
+| `GNW27030` | 1.34 rev 1 (platform unestablished) | table | Not listed |
+| `GR3DV002` | early 3D client, February 2000 | seen, read | Not listed |
+| `GR3DV003` | later beta of the early 3D client | read | Not listed |
+| `GR3DV001` | beta 1 label of the early 3D client, refused by an archived server | table | Not listed |
+| `GSERV008`, `GSERV012`, `GSERV015` | unidentified GSERV-era clients named in old server tables | table | Not listed |
+| `G3D2304D`, `G3D2404D` | constants in a captured connector script's legacy table | table (script constant) | Not listed (`G3D2204D` and `G3D2504D` in the same script are listed) |
+
+Notes on the rows:
+
+- `G3D26090` is also sent by the 6.00r2 and 6.00r4 Windows clients, so the reference's
+  `CLVER_5_31x` gates apply to a 6.00r4 login. The table above gave this token as 5.31x only.
+- The GSERV-era and GNW rows without a measured client are server-side recognition labels.
+  Do not read them as proof that a client with that token exists.
+- The same map lists HTTP `User-Agent` product versions (6.76 and 6.77 for the v7 "Worlds"
+  clients, 6.111 for a Mac 6.11r1 connector request). They are not game-login tokens (read
+  from the binaries; the 6.11r1 value was also captured).
+
+RC and NC login tokens from the same map (all read from the staff-tool binaries except
+`G2NRC004`, which is a table entry): `GSERV010` (RemoteControl shipped with 1.25),
+`GSERV019` (RemoteControl of 2000-08-19), `GSERV020` (2000-10-25), `GSERV021` (2001-01-27),
+`GSERV022` (2001-08-20 and 2002-01-04), `G2NRC006` (NewWorld RemoteControl of 2001-05-21 and
+2001-08-20) and `G2NRC004` (a NewWorld RC label). None is in the pinned `rcVersions[]`
+(`IUtil.cpp:153-162`), which holds `GSERV023` to `GSERV025` only.
+
+**What a stock server does with a token that is not in its table.** Nothing new beyond the
+rule above: `getVersionID` returns `CLVER_UNKNOWN` (0), the default `allowedversions.txt`
+rejects id 0, and a server that admits the token anyway applies every pre-2.1 path (no
+modtime, no large-file packets, a failure over 64000 bytes). See
+[Unknown tokens get the pre-2.1 file layout](version-gated-behavior.md#unknown-tokens-get-the-pre-2-1-file-layout).
+Adding the token to the server's table is the fix; the server then knows the real build.
+
+Source: squirelworks' client-analysis notes (`version-profiles/version-token-map.tsv`,
+`client-internals/version-token-catalogue.md`) and the build READMEs of the client-reproduction repository
+(each grades its own token). Not verified against the reference.
 
 ### RC versions
 

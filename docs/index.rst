@@ -31,9 +31,11 @@ implementation guidelines for Reborn servers and clients.
    protocol/gmap
    protocol/gserver-behavior
    protocol/level-link-implementation
+   protocol/level-file-formats
    protocol/serverside-behavior
    protocol/udp-peer-channel
    protocol/3d-client-torque-connection
+   protocol/3d-client-session
 
 .. toctree::
    :maxdepth: 2

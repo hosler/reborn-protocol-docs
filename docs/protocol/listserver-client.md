@@ -45,7 +45,8 @@ in the reference; `graal-serverlist/server/src/ServerConnection.cpp:306-327`,
 every level for a connection that never sent a version packet (client type `Version1`, 1.41
 to early 2.00; `ServerConnection.cpp:308-309`). A 2.17 client sends id 0 and so gets the
 prefix (`PlayerConnection.cpp:233-248`). Reported, not verified against the reference: a
-3.x-6.x client treats a name that starts with `3 ` as a 3D server.
+3.x-6.x client treats a name that starts with `3 ` as a 3D server (see
+[3D Client Connection](3d-client-torque-connection.md)).
 
 ## Login forms by client generation
 

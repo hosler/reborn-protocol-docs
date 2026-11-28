@@ -79,7 +79,9 @@ Notes on the gaps and steps in that table:
 
 A list marked *floor* holds only the ids the binary passes to its send routine as
 constants; sends that pass the id in a register are not counted. "Disputed" rows have an
-open question in the notes.
+open question in the notes. The 5.00r7 and 5.12 rows are the exception: the notes now report complete sets for them
+(squirelworks' client-analysis notes, `protocol/ids-sent-512-status.md`, 2026-11-25). They
+are a static read, not verified against the reference.
 
 | Build | Ids sent | Complete? |
 | --- | --- | --- |
@@ -105,9 +107,9 @@ open question in the notes.
 | 4.04r2 | 1, 2, 4–10, 12–19, 21–24, 26, 28, 29, 32, 33, 35–37, 41, 44, 50, 79–81, 92, 96, 130, 152, 154, 157, 158, 161 | floor |
 | 4.20r6 (Mac) | the 4.04r2 set plus 34, 46, 162 | floor |
 | 4.20r8 | 1, 2, 4–10, 12–19, 21–24, 26, 28, 29, 32, 33, 35–37, 41, 44, 50, 79–81, 92, 96, 130, 152, 154, 157, 158, 161, 162 | floor; some sends pass the id in a register |
-| 5.00r7 | 1, 2, 4–10, 12–19, 21–24, 26, 28, 29, 32–37, 41, 44, 47, 50, 79–81, 92, 93, 96–98, 130, 152, 154–159, 161 | floor; whether 11 is in the list is disputed |
-| 5.12 | 1, 2, 11, 23, 24, 34, 37, 38, 44, 47, 157 (seen in capture) | floor |
-| 5.24r4 | the 5.12 set plus 158 (seen in capture) | floor |
+| 5.00r7 | 0, 1, 2, 4–24, 26–30, 32–38, 40, 41, 43–47, 50, 79–81, 92, 93, 96–98, 130, 152, 154–159, 161, 162 (62 ids) | reported complete (static read of every send site); replaces the earlier floor, which missed 0, 11, 20, 27, 30, 38, 40, 43, 45, 46 and 162 |
+| 5.12 | the 5.00r7 set without 21 and 40, plus 48 (61 ids). A capture shows 1, 2, 11, 23, 24, 34, 37, 38, 44, 47 and 157, all inside the set | reported complete (static read) |
+| 5.24r4 | the capture-seen 5.12 ids plus 158 (seen in capture) | floor |
 | 5.30r3 | 1, 11, 37, 38 (seen in capture) | floor |
 | 5.31r4 | 2, 37 (seen in capture) | floor |
 | 6.00r2, 6.015 | 0–20, 22–24, 26–30, 32–38, 41, 44–48, 50, 79, 92, 93, 96–98, 130, 152, 154–159, 161, 162 | inferred from the 6.01 and 6.03 reads |
@@ -121,6 +123,8 @@ Exceptions found in particular builds:
 | --- | --- |
 | No sender was found for 25 (`PLI_TOWEAPON`) or 31 (`PLI_PACKETCOUNT`) | 2.05 |
 | 6.x sends none of 21 (`PUTNPC`), 25, 31, 39 (`TAMPERCHECK`) or 40 (`SHOOT`) as a constant | 6.01r1, 6.03r7 |
+| 5.00r7 sends 21 (`PUTNPC`, only from the GS1 `putnpc2` path) and 40 (`SHOOT`); 5.12 sends neither and sends 48 (`SHOOT2`) from the same shoot path. 5.00r7 never sends 48 | 5.00r7, 5.12 |
+| Every send site uses a fixed id: scripts supply bodies only, and the encoder refuses a body that contains a newline (id 93 is length-prefixed and exempt). Reachability of each site is static, not shown at run time | 5.00r7, 5.12 |
 | 3.04 and 3.153 send no 39 or 44, unlike their Windows twin, and add 36 and 81 | 3.04, 3.153 |
 | 6 (`PLI_TOALL`) is a real sender in every build of the family, with the chat text cut to 200 characters before sending | 2.00 to 2.1 test |
 | No id is removed anywhere from 2.00 to 2.1 test 3, and none of 25, 31 or any id from 39 to 79 has a constant send, so the tamper check (39) is not part of this family | 2.00 to 2.1 test |

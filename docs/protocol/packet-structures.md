@@ -564,6 +564,13 @@ login with no 39.
 [STRING: action_data] // Comma-separated action parameters
 ```
 
+Reported (squirelworks' client-analysis notes, `protocol/plo-156-setactivelevel-231.md`; static read
+of the 2.31 client, not verified against the reference): a 2.31 client started from a launch link
+that carries text after the server name sends one `PLI_TRIGGERACTION` with NPC id 0, x 0, y 0 and
+the action `serverstartparams,<text>` after the first `PLO_SETACTIVELEVEL (156)` of the session.
+See [PLO_SETACTIVELEVEL](#plo_setactivelevel-156---set-active-level). A reference server hands it
+to the same action path as any other trigger action.
+
 ### PLI_TAMPERCHECK (39) - Memory Hash Report
 **Trigger**: Client reports hashes of parts of its own memory
 ```
@@ -583,6 +590,8 @@ It is 10 raw bytes, a constant per build, identical across logins, accounts and 
 | 2.22 | `25 0e 4d 0f 96 2b 03 ed e6 31` |
 | 2.31 | `29 16 55 b7 60 2e 87 c9 eb 82` |
 
+**Field encoding (reported).** The same notes (`client-internals/decomp-findings-2026-10-24-b/01-tamper-check-id39.md`, static read of 2.17.1, 2.22 and 2.31, with six lab captures reproduced offline; not verified against the reference) say the ten bytes are two 32-bit words, each written as five bytes in a form that is **not** the `GINT5` of the `IEnums.h` comment and is not masked: byte 1 = `((v >> 28) & 0x0F) + 32`, bytes 2 to 4 = `((v >> n) + 32) & 0xFF` for `n` = 21, 14 and 7, byte 5 = `(v & 0x7F) + 32`. Bytes 2 to 4 can therefore fall below 0x20 or above 0x7F. The three byte strings in the table above do decode to the words the notes give (2.17: `ab637cbe` and `3e48dc0c`; 2.22: `5dcb77f6` and `bc736311`; 2.31: `9ecd4bc0` and `ecea65e2`) under that rule (checked when this page was written). The notes also say each word is a reflected CRC-32 chained over ranges of the client's own memory image, which is why it is constant per build; that part is their static read only and was not re-derived. The reference server reads the whole body as one string and discards it, so the encoding does not matter to it.
+
 It is sent right after `PLI_LANGUAGE (37)` at login. 2.17 sends it once. 2.22 sends it again on
 every gmap edge crossing and after every client-initiated level-link request, but not after
 a server-side warp. 2.31 sends it again about every 3.2 s (reported; squirelworks' client-analysis notes, `protocol/packet-ids.md`; `protocol/lab-checks-2026-10-24.md`). Whether a server
@@ -592,9 +601,9 @@ could reject a different value is untested, since the reference discards it.
 **Trigger**: Player fires a projectile
 ```
 [GINT3: shooter]     // Always 0 from the GS2 `shoot` path; the server ignores it
-[GCHAR: x]           // Half-tiles, level-local (server: readGChar() * 8 pixels)
-[GCHAR: y]           // Half-tiles, level-local
-[GCHAR: z]           // Whole tiles + 50 (server: 16 * (byte - 50) pixels)
+[GCHAR: x]           // Half-tiles, level-local (server: readGChar() * 8 pixels), signed
+[GCHAR: y]           // Half-tiles, level-local, signed
+[GCHAR: z]           // Whole tiles + 50 (server: 16 * (readGChar() - 50) pixels), signed
 [GUCHAR: angle]      // 0-220 maps to 0-2π (step 2π/220)
 [GUCHAR: z_angle]    // 0-220 maps to -π/2..π/2 (step π/220)
 [GUCHAR: power]      // 1/44 tile per 0.05 s step; 220 = 5 tiles per step
@@ -604,42 +613,70 @@ could reject a different value is untested, since the reference discards it.
 [STRING: shoot_params] // Shoot parameters
 ```
 **Source**: `PlayerClient::msgPLI_SHOOT`
-(`GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:1329-1377`). The server
+(`GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:1343-1387` at origin/beta4). The server
 comments give the angle as "0 to 2*pi = 0-220" and the power as "44 parts of a tile, up
 to 5 whole tiles (220)". An earlier revision of this page gave x/y as pixels/16, the
 angle as 0-π, and the power as pixels. Those units are wrong.
 
+`readGChar()` returns a signed `char` (`byte - 32`, gs2lib `CString.cpp:1611-1616`), so a
+wire byte below 32 reads as a negative x or y (in units of 8 px) and the z is `16 * (value - 50)`
+with no lower bound. Power 0 forces the relayed gravity to 0 (`:1367-1368`).
+
 The z_angle range is conflicting in the server source. The comment at
-`PlayerClientPackets.cpp:1355` says "-pi to pi", but `Server.cpp:2530` clamps to ±π/2
+`PlayerClientPackets.cpp:1362` says "-pi to pi", but `Server.cpp:2543,2551` clamps to ±π/2
 with 110 as the centre, and `LevelShoot.h:20` agrees. This page uses ±π/2.
 
-The server does not read a gravity field here. It sets the relayed gravity from the
-script variable `gravity` cast to a byte (`PlayerClientPackets.cpp:1357`). So the
-default 2.0 is relayed as the byte value 2. See [Gravity units](#shoot-gravity-units).
+The body carries no gravity field. The server takes the relayed gravity from the script
+variable `gravity` (tiles, default 2.0; `PlayerClientPackets.cpp:1364`) and forces it to 0
+when `power` is 0 (`:1367-1368`). The `PLO_SHOOT (175)` relay has no gravity field at all;
+only the `PLO_SHOOT2 (191)` relay carries it, as the 2-byte value described under
+[Shoot gravity units](#shoot-gravity-units).
 
 ### PLI_SHOOT2 (48) - Shoot Projectile (v2)
-**Trigger**: Player fires a projectile (5.07+ clients)
+**Trigger**: Player fires a projectile (5.12 and later clients; see the sender note below)
 
-> ⚠️ **Server and client disagree on this layout.** The table below is what GServer-v2
-> reads (`PlayerClientPackets.cpp:1379-1410`). The Windows 5.12, 5.24r4, 6.00b1 and
-> 6.03r7 clients send a different body. See
-> [Client-side SHOOT2 layout](#client-side-shoot2-layout).
+Upstream 85cb534c changed this reader from plain pixels and a one-byte gravity to the
+X2-style pixel form and a 2-byte gravity, the same shape the clients use. The layout
+GServer-v2 reads (`msgPLI_SHOOT2`, `PlayerClientPackets.cpp:1389-1436` at origin/beta4) is:
 
 ```
-[GUSHORT: pixel_x]   // Server reads plain pixels
-[GUSHORT: pixel_y]
-[GUSHORT: pixel_z]
-[GCHAR: offset_x]    // Gmap level offset X
-[GCHAR: offset_y]    // Gmap level offset Y
+[GUSHORT: x]         // X2 pixel form: magnitude = value >> 1 pixels, bit 0 = sign; level-local
+[GUSHORT: y]         // same form
+[GUSHORT: z]         // same form
+[GUCHAR: map_x]      // Gmap level column (raw byte - 32)
+[GUCHAR: map_y]      // Gmap level row
 [GUCHAR: angle]      // 0-220 maps to 0-2π
 [GUCHAR: z_angle]    // 0-220 maps to -π/2..π/2 (±π/2; see the z_angle note under PLI_SHOOT)
 [GUCHAR: power]      // 1/44 tile per 0.05 s step
-[GUCHAR: gravity]    // Server reads one byte
-[GUSHORT: gani_len]  // Server reads a GSHORT length
+[GUSHORT: gravity]   // X2 pixel form; tiles = (signed value) / 256
+[GUSHORT: gani_len]  // The reader takes the gani length as a GSHORT (see the note below)
 [STRING: gani]       // GANI animation name
-[GUCHAR: param_len]  // The server ignores this value and reads to the end
-[STRING: shoot_params] // Shoot parameters, read to end of packet
+[GUCHAR: param_len]  // Read and discarded
+[STRING: shoot_params] // Shoot parameters, read to the end of the packet
 ```
+
+x, y and z use `PropertyPixelCoordinate` (`server/src/utilities/PropertySerializers.cpp:410-426`
+at origin/beta4): the wire value is `(abs(pixels) << 1) | (pixels < 0)`, written as a GSHORT
+(two bytes of 7 bits each, each plus 32). The reader turns the local position into a global
+pixel position from the map column and row plus the local pixels
+(`PlayerClientPackets.cpp:1409`) and sets `gravityInTiles = pixelCoordinate / 256.0f`
+(`:1419`). Unlike `PLI_SHOOT`, this reader does not zero the gravity when `power` is 0.
+
+**The gani length is read as a GSHORT, but written as a GCHAR.** The relay writes the length
+with `writeGChar` (`Player.cpp:277` at origin/beta4), and the clients send a GCHAR length (see
+below). The reader at `PlayerClientPackets.cpp:1404` still calls `readGUShort()` for it. For a
+client body with a GCHAR length the reader therefore takes the length byte and the first gani
+character as one two-byte length. This page records both sides as they are in the source. Nothing
+here says the mismatch is intended, and no run of the reader against a real client body has
+been done.
+
+**Which clients send it.** Squirelworks' client-analysis notes report that the 5.0.0.7 (5.00r7)
+client never sends id 48 (its `shoot` path sends `PLI_SHOOT (40)`), and that 5.12, 5.24r4,
+6.00b1 and 6.03r7 do send it (static reads, `protocol/shoot-5007.md` and
+`protocol/ids-sent-512-status.md`; not verified against the reference). 5.0.0.7 and 5.12
+only *receive* it as `PLO_SHOOT2 (191)`. An earlier revision of this page said "5.07+" for the
+sender. The `CLVER_5_07` gate is on the receiving side (see
+[Version-Gated Behavior](version-gated-behavior.md#projectiles-plo_shoot-vs-plo_shoot2)).
 
 #### Client-side SHOOT2 layout
 
@@ -659,31 +696,44 @@ player id:
 | 10 | gani | 1 + n | **GCHAR** length, then `gani[,aniparams]` |
 | 11 | shoot params | 1 + n | GCHAR length, then the string; the decompiled client always sends it (length byte 0x20 when empty) |
 
-The GServer-v2 gravity byte plus GSHORT gani length is 3 bytes, and the client gravity
-GSHORT plus GCHAR gani length is also 3 bytes. So the later fields stay aligned, but
-the positions and the gravity decode differently. No lab test confirms the effect yet.
-Source: squirelworks' client-analysis notes, `protocol/shoot-5007.md` (static reads,
-not lab-tested).
+Upstream 85cb534c moved the reference to this shape: x, y, z and gravity in the X2 form
+and `/ 256`. Only the gani length differs (the reader takes a GSHORT, the relay writes a
+GCHAR, see [PLI_SHOOT2 (48)](#pli_shoot2-48---shoot-projectile-v2)). The reference
+`PLO_SHOOT2 (191)` writer, `ShootPacketWrapper::constructShootV2`
+(`GServer-v2/server/src/player/Player.cpp:258-281` at origin/beta4), emits exactly the table
+above after the player id, except that angle, zangle and power use the 220-step scale.
 
-Rows 6-8 differ from the server's 220-step scale. The decompiled reference client
+Reported lab result (class: real client, lab proxy; not run by us): the same notes
+(`protocol/shoot-5007.md`, lab section dated 2026-11-25) injected `PLO_SHOOT2` bodies into
+real 5.00r7 and 5.12 clients under Wine. Bodies in the older server layout (plain-pixel
+x/y, one gravity byte `gravity * 16`, GSHORT gani length) landed at half the start position,
+flipped the sign of an odd x, and flew with gravity read as 4 times the intended value. Bodies
+in the table's layout flew as predicted. A negative start z behaved as 0 (reader or
+projectile set-up not traced). These runs predate the reference change and describe the old
+layout, not the current one.
+
+Rows 6-8: the notes give 220 steps for angle, zangle and power (`2π/220`, `π/220`, `1/44`)
+and used that scale in their 5.00r7 receive runs. The decompiled reference client
 (`Preagonal/FourPlay/quattroplay/src/TClient.cpp:1608-1610`) encodes angle as
 `64 * angle / 2π`, zangle as `(z + π/2) * 64 / π` and power as `64 * power / <constant>`,
-i.e. 64 steps for angle, zangle and power, not 220. Row 11 follows
+i.e. 64 steps. The two do not agree. This page keeps the decompiled client's 64 steps for
+the client table. The server reads and writes 220 steps. This page does not reconcile the two. Row 11 follows
 `TClient.cpp:1622-1637`, which always sends the params, with `0x20` for an empty string.
-The earlier 220-step formulas and "optional" wording in the notes are not supported by
-the decompiled client.
 
 #### Shoot gravity units
 
-GServer-v2 uses three different gravity units:
+At origin/beta4 the server carries gravity in tiles and writes it as the 2-byte
+`* 256` value in `PLO_SHOOT2` only:
 
-| Path | Gravity sent in `PLO_SHOOT2` | Source |
-|---|---|---|
-| `PLI_SHOOT (40)` relay | script `gravity` cast to a byte (2.0 → 2) | `PlayerClientPackets.cpp:1357` |
-| `PLI_SHOOT2 (48)` relay | the received byte, unchanged; the NPC-server hook divides it by 16 | `PlayerClientPackets.cpp:1392,1406` |
-| NPC-server shot | `gravity * 16` (2.0 → 32) | `GServer-v2/server/src/Server.cpp:2532` |
+| Path | Gravity in tiles | Sent in `PLO_SHOOT2` | Source |
+|---|---|---|---|
+| `PLI_SHOOT (40)` relay | script `gravity` (default 2.0), 0 when `power` is 0 | `round(tiles * 256)`, X2 GSHORT (2.0 → 512, wire value 1024) | `PlayerClientPackets.cpp:1364,1367-1368`; `Player.cpp:265,276` |
+| `PLI_SHOOT2 (48)` relay | received value `/ 256` | `round(tiles * 256)` again (round trip) | `PlayerClientPackets.cpp:1419`; `Player.cpp:265,276` |
+| NPC-server shot | `LevelShoot.gravity` (default 2.0) | `round(tiles * 256)` | `GServer-v2/server/include/level/LevelShoot.h:54`; `Server::sendShootToOneLevel`, `Server.cpp:2553` |
+| `PLO_SHOOT (175)` | not carried | not carried | `Player.cpp:239-256` |
 
-The clients read so far use a fourth form: the 2-byte ×256 value above.
+The earlier byte forms (`gravity` cast to a byte, `gravity * 16`, the byte echoed
+unchanged) are gone from the reference.
 
 ### PLI_SERVERWARP (41) - Server Warp Request
 **Trigger**: Player requests to warp to another server
@@ -868,6 +918,26 @@ reference list binds `FULLHEARTS` to `account.maxHitpoints`
 > In classic generation only, a custom sword or shield name without an extension gains
 > `.gif` (`server/src/utilities/PropertySerializers.cpp:134-139` for the sword, `:198-203`
 > for the shield).
+> **What real clients send for sword and shield (reported).** Squirelworks' client-analysis notes
+> (`protocol/player-props-5x-status.md`, section "Sword and shield power on 4.20r8 to 6.03r7",
+> 2026-11-25; static reads of four builds and a lab run of two Linux 6.03r7 clients; not verified
+> against the reference) give the receive rule above for 2.05 to 6.03r7 (a raw byte below 10 is a
+> bare preset, from 10 up it is power + 30 for the sword and power + 10 for the shield, then a
+> length byte and the image). Their send side differs per client:
+>
+> | Client | Sword send | Shield send |
+> |---|---|---|
+> | 2.05 rev 2 | byte clamped to 10-50 (power -20 to 20) | not stated |
+> | 4.20r8, 5.00r7, 5.12 | byte clamped to 10-50; presets `sword1`-`sword4` go as bytes 1-4 | presets `shield1`-`shield3` go as bytes 1-3; **power capped at 3** (byte 13) |
+> | 6.03r7 (Linux x64 and Windows) | as 4.20r8, but never uses the preset bytes (`sword1.png` at power 1 goes as 31 plus the image) | as 4.20r8: capped at power 3 (byte 13) whatever the script sets |
+>
+> Other reported points: a power of 0 with an image goes out as byte 0, so the image is lost
+> (4.x to 6.x); healing swords -20 to -1 go out as bytes 10 to 29; the 6.03r7 client keeps a
+> script value such as 25 locally and sends 20 (byte 50); and receivers do not clamp, so a
+> server that sends a sword above 20 or a shield above 3 has the value taken as it is. The 6.03r7
+> numbers come from the lab, the 4.20r8 and 5.00r7 rows from the static read only (not run). The
+> reference's own writer already limits the bare shield form to power 3 (above); the client cap is
+> a separate, reported limit on what a client sends.
 **GANI (10)**: `[GCHAR: length][string]` - Animation file. In the classic server
 generation (0) this prop is BOWGIF instead: a byte below 10 is a bow preset with no
 string, and any other byte is `10 + length` followed by the image name, with `.gif`
@@ -1497,6 +1567,14 @@ client-analysis notes, `protocol/player-props.md` and `client-internals/baddies-
 - DIR (7) holds two directions: `v >> 2` the head, `v & 3` the body (the reference's
   `(headDirection << 2) | direction`, `server/src/level/LevelBaddy.cpp:167-168`). The notes
   give them the other way round and need a recheck against 2.22.
+- Prop ids above 10 end the message (reported: a static read of the 6.03r7 handler, which has cases
+  for ids 0 to 10 only, plus a lab kill test on 6.03r7 using mode 9; the same effect on 4.20r8 and
+  2.22 in a later fuzz round; squirelworks' client-analysis notes,
+  `protocol/lab-baddyprops-ganiscript-156-2026-11-19.md`). The reader returns at the first
+  unknown id, so every prop after it in the same message is dropped. This differs from an unknown
+  player prop id on 4.x to 6.x, which the notes report the client skips. A server must never write
+  a baddy prop id above 10, and must put any prop that matters before it. The reference writes
+  1 to 10 only, so the reference itself does not trigger it.
 
 ### PLO_NPCPROPS (3) - NPC Properties  
 **Trigger**: NPC properties change or player enters level
@@ -1935,7 +2013,8 @@ change its value on that client. To change a value, delete the flag first with
 The server writes `>> (int)` (`server/src/Server.cpp:1637`).
 
 ### PLO_FILESENDFAILED (30) - File Send Failed
-**Trigger**: Requested file could not be sent
+**Trigger**: Requested file could not be sent. The 3D client depends on it, see
+[3D Client Connection](3d-client-torque-connection.md).
 ```
 [STRING: filename]   // Failed file name
 ```
@@ -2593,8 +2672,14 @@ NPC's owner changes (`server/src/level/Level.cpp:1446-1464`), and once after the
 recipient on another level (`server/src/Server.cpp:2400-2412`). See
 [GMAP](gmap.md#npc-framing-on-a-gmap).
 
-**Reported client behaviour** (squirelworks' client-analysis notes, `protocol/packet-layouts.md` and `version-profiles/plo-layouts-217-231.tsv`; not verified against the reference): 2.31 adds a follow-up step after this whose
-purpose is not yet known.
+**Reported client behaviour** (squirelworks' client-analysis notes, `protocol/plo-156-setactivelevel-231.md`, static read of the Windows 2.31 client compared with 2.17.1 and 2.22, 2026-11-19, with a later lab round; not verified against the reference): the body is the same in 2.17.1, 2.22 and 2.31. 2.31 adds one step
+after it. When the client was started from a launch link that carries text after the server name (the
+first client here that understands such a link; `-connect` never does), the first 156 of the session makes it
+send that text once as `PLI_TRIGGERACTION (38)`: NPC id 0, x 0, y 0 and the action name
+`serverstartparams` followed by a comma and the text, then it forgets the text. The text is trimmed, not
+URL-decoded, and nothing is sent if it is empty. The step changes no client state and shows nothing on
+screen, so the only effect is one extra client-to-server message. A server needs no change to talk to
+2.31, but an NPC-server or `onAction` script sees `serverstartparams` as an ordinary trigger action.
 
 ### PLO_MOVE (165) - NPC Move Command (v1, < CLVER_2_3)
 **Trigger**: Server-driven NPC movement for clients below `CLVER_2_3`. See
@@ -2700,8 +2785,8 @@ The reference sends this packet with 0 on every level entry
 ```
 [GSHORT: owner_id]
 [GINT3: source]      // NPC id, or 0 for a player shot
-[GCHAR: x]           // (pixel_x % 1024) / 8 = level-local half-tiles
-[GCHAR: y]           // (pixel_y % 1024) / 8
+[GCHAR: x]           // level-local pixel_x / 8 (half-tiles); clamped, see below
+[GCHAR: y]           // level-local pixel_y / 8
 [GCHAR: z]           // pixel_z / 16 + 50
 [GCHAR: angle]
 [GCHAR: z_angle]
@@ -2709,6 +2794,9 @@ The reference sends this packet with 0 on every level entry
 [GCHAR: gani_len][gani]
 [GCHAR: param_len][shoot_params]
 ```
+`writeGChar` takes an `unsigned char` and clamps it to 223 (`CString.cpp:1519-1524`), so a
+negative level-local position (converted to unsigned first) and any value over 223 cannot
+survive this relay; the legacy form carries only non-negative positions.
 
 ### PLO_KINGDOMSMODE (176) - Server Mode: Kingdoms
 **Trigger**: The server option `servermode = kingdoms`. `Player::sendLogin`
@@ -2739,7 +2827,8 @@ New-world mode also widens `PLPROP_COLORS` from 5 to 8 bytes
 `PLO_FULLSTOP2` (stop input and hide the HUD); the reference does not do that.
 
 ### PLO_SERVERWARP (178) - Server Warp
-**Trigger**: Warp to different server
+**Trigger**: Warp to different server. The 3D client depends on it, see
+[3D Client Connection](3d-client-torque-connection.md).
 ```
 [STRING: server_info] // gtokenized text, read to end: name,name,host,port[,...]
 ```
@@ -2880,7 +2969,8 @@ players of version 2.3 or later (`NPC.cpp:578-587`), and to a single player on l
 (`NPC::sendMoveQueueToPlayer`, `NPC.cpp:555-567`).
 
 ### PLO_SERVERLISTCONNECTED (190) - Server Connected to the List Server
-**Trigger**: Sent at login when the server is connected to the list server, before
+**Trigger**: The 3D client depends on this packet (see
+[3D Client Connection](3d-client-torque-connection.md)). Sent at login when the server is connected to the list server, before
 `PLO_RESETCLIENT` (`server/src/player/PlayerClient.cpp:487-489`). It is also sent to
 connected players when the list-server link comes up, except NC and NPC-server accounts
 (`server/src/ServerList.cpp:358-370`, the skip at `:365`). RC login sends it too
@@ -2897,26 +2987,27 @@ PM servers, global PMs and buddy tracking (gs2lib `IEnums.h:311`).
 `IEnums.h` has this comment: "Valid message in 5.07 and 6.037. The code it uses is unique."
 
 `ShootPacketWrapper::constructShootV2()`
-(`GServer-v2/server/src/player/Player.cpp:256-273`) builds the body:
+(`GServer-v2/server/src/player/Player.cpp:258-281` at origin/beta4) builds the body. The
+relay puts a GSHORT player id (0 for an NPC-server shot) in front of it:
 ```
 [GSHORT: owner_id]
-[GSHORT: pixel_x]    // plain GSHORT
-[GSHORT: pixel_y]
-[GSHORT: pixel_z]
-[BYTE: offset_x + 32]
-[BYTE: offset_y + 32]
-[GCHAR: angle]
-[GCHAR: z_angle]
-[GCHAR: power]
-[GCHAR: gravity]     // see the gravity units table under PLI_SHOOT2
-[GSHORT: gani_len][gani]
+[GSHORT: x]          // X2 pixel form: (abs(pixels) << 1) | sign, level-local pixels
+[GSHORT: y]
+[GSHORT: z]
+[BYTE: map_x + 32]   // Gmap level column
+[BYTE: map_y + 32]   // Gmap level row
+[GCHAR: angle]       // 0-220 over 2π
+[GCHAR: z_angle]     // 0-220 over -π/2..π/2
+[GCHAR: power]       // 1/44 tile per 0.05 s step
+[GSHORT: gravity]    // X2 form of round(tiles * 256); see the gravity units table under PLI_SHOOT2
+[GCHAR: gani_len][gani]
 [GCHAR: param_len][shoot_params]
 ```
 
-> ⚠️ The 5.0.0.7 client reads x/y/z and gravity in a different form. See
-> [Client-side SHOOT2 layout](#client-side-shoot2-layout). With the server body, a static
-> read predicts positions at half value (an odd value flips the sign) and gravity at 4×
-> the intended value for gani names under 128 bytes. No lab test confirms this yet.
+Before upstream 85cb534c the position was plain GSHORT pixels, the gravity one GCHAR and
+the gani length a GSHORT. Squirelworks' client-analysis notes report that real 5.00r7 and
+5.12 clients read the layout above and misread the old one (see the lab result under
+[Client-side SHOOT2 layout](#client-side-shoot2-layout); reported, not run by us).
 
 ### PLO_RESETCLIENT (194) - Reset Client
 **Trigger**: Sent at login before the weapon list, to reset the client's state

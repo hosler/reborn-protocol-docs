@@ -328,9 +328,57 @@ These are the gs2lib `CFileQueue.cpp` rules for what goes into one bundle:
 An edge case in the reference client: it scrambles `ceil(len / 4)` blocks (at most 12) for
 an uncompressed (`0x02`) payload but `floor(len / 4)` blocks (at most 4) for a compressed
 one (`Preagonal/FourPlay/quattroplay/src/TGraalConnection.cpp:76-92`). The server XORs
-every byte up to the limit, including a partial final block (gs2lib `CEncryption.cpp:71-85`).
-The two differ only for a compressed payload shorter than 16 bytes whose length is not a
-multiple of 4.
+every byte up to the limit, including a partial final block (gs2lib `CEncryption.cpp:66-87`
+at the pinned `35056f8`). The two differ only for a compressed payload shorter than 16 bytes
+whose length is not a multiple of 4.
+
+#### Reported divergence on stock 5.x clients
+
+**Reported, not verified against a client by us.** Squirelworks' client-analysis notes
+(`protocol/gen5-cipher-step-5x.md`; static reads and a lab proxy) report that the stock
+Windows 5.00r7 and 5.12 clients, and the PowerPC Mac 4.04r2, 4.20r6 and 5.12 builds, follow
+the rule in the reference client above and not the rule in gs2lib:
+
+| Frame type | Steps the client takes (reported) | Partial last group (1-3 bytes) |
+|---|---|---|
+| `0x02` raw | `min(ceil(L / 4), 12)` | stepped and XORed |
+| `0x04` zlib, `0x06` bzip2 | `min(floor(L / 4), 4)` | left unciphered; a body under 4 bytes takes no step |
+
+`L` is the body length after the type byte, after compression on send. The notes say 5.00r7
+uses one routine per direction with the same rule (static read), and that 5.12 does the
+same on the wire. Per their lab, a proxy that applied the round-down rule to the compressed
+frames let a real 5.00r7 run 130 test cases, and let a real 5.12 play, against a stock
+server. Without it, a short compressed frame desyncs the iterator: a stock server that
+ciphers the partial group differs from these clients on a compressed body under 16 bytes
+whose length is not a multiple of 4. The notes' lab found 64 such frames in a 5.12 session
+driven by repetitive chat, all of which inflate under round-down and none under round-up.
+The notes also report that clients choose the frame type by size (4096 bytes or more bzip2,
+48 or more zlib, otherwise raw), so ordinary traffic rarely produces a discriminating
+frame. They say 5.24r3 and later round up like gs2lib.
+
+The two sides, as written:
+
+- **Reference, gs2lib at the pinned `35056f8`:** `CEncryption::decrypt` runs one loop for
+  GEN_4 and GEN_5. It steps once at each `i % 4 == 0` while the limit is non-zero, then XORs
+  every byte of the buffer, so a partial last group is ciphered (`CEncryption.cpp:66-87`). The
+  limits per type come from `limitFromType` (`CEncryption.cpp:156-172`: raw 12, zlib 4, bzip2 4,
+  counted in steps).
+- **Reference, GServer-v2 `origin/beta4`:** upstream has since added a per-client switch.
+  `PlayerClient::handleLogin` sets `Encryption.allowPartialIteration = false` when the
+  generation is GEN_5 and the resolved version id lies in `CLVER_4_0211` to `CLVER_5_12`
+  inclusive (`server/src/player/PlayerClient.cpp:347-350`, commit 33d99fb2). The receive path
+  re-enables partial iteration for uncompressed frames only (`IPacketHandler.h:292`, "Uncompressed
+  packets always allow partial iteration"). The gs2lib revision that defines that flag
+  (`9bc1a0fc`, the new pin) is not held locally, so how the cipher uses it, and whether the
+  send direction is covered, was not read. The range matches the builds the notes name, with
+  two caveats from the token tables: a Mac 5.12 sends `G3D15097`, which gs2lib's table does
+  not list (see [More tokens reported in the notes](versions-encryption.md#more-tokens-reported-in-the-notes)),
+  and a token that resolves to `CLVER_UNKNOWN` is outside the range.
+- **Notes:** the client side above.
+
+An implementer who targets stock 5.x clients should treat the round-down compressed rule as
+the likely client behaviour and keep a switch, as the reference now does. A server built on the
+older gs2lib rule ciphers the partial group and, per the notes, would desync on those frames.
 
 ## The Magic Constants
 

@@ -141,6 +141,9 @@ Use this basic sequence to connect and authenticate:
 | [Packet Structures](packet-structures.md) | Individual packet formats (PLI_* and PLO_*) |
 | [GServer Behavior](gserver-behavior.md) | Server implementation notes |
 | [Level Links](level-link-implementation.md) | Level warp/link system |
+| [Level File Formats](level-file-formats.md) | Level file layouts |
+| [3D Client Connection](3d-client-torque-connection.md) | How the 3D client connects |
+| [3D Client Session](3d-client-session.md) | The 3D client's session after connect |
 
 ## Common Pitfalls
 

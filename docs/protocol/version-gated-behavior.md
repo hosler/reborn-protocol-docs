@@ -47,8 +47,8 @@ never receive it) do not process it if it somehow arrived.
 
 ## Projectiles: PLO_SHOOT vs PLO_SHOOT2
 
-The player-shot form is built in the inbound handlers `server/src/player/packets/PlayerClientPackets.cpp:1364-1369`
-(`msgPLI_SHOOT`) and `:1397-1402` (`msgPLI_SHOOT2`):
+The player-shot form is built in the inbound handlers `server/src/player/packets/PlayerClientPackets.cpp:1374-1379`
+(`msgPLI_SHOOT`) and `:1423-1428` (`msgPLI_SHOOT2`), at origin/beta4:
 
 ```cpp
 const CString oldPacketBuf = CString() >> (char)PLO_SHOOT  >> (short)m_id << newPacket.constructShootV1();
@@ -57,7 +57,7 @@ m_server->sendPacketToNearby(oldPacketBuf, ..., {m_id}, [](const auto pl) { retu
 m_server->sendPacketToNearby(newPacketBuf, ..., {m_id}, [](const auto pl) { return pl->getVersion() >= CLVER_5_07; });
 ```
 
-The shooter (`{m_id}`) is excluded. An NPC-server shot (`server/src/Server.cpp:2536-2546`) uses the
+The shooter (`{m_id}`) is excluded. An NPC-server shot (`Server::sendShootToOneLevel` in `server/src/Server.cpp`, lines 2532-2567 at origin/beta4) uses the
 same pair with `(short)0` as the id and excludes `{0}`.
 
 - Below `CLVER_5_07` (< 5.07): `PLO_SHOOT (175)`.
@@ -308,6 +308,19 @@ own version. It needs server configuration, an out-of-band session profile, or
 a cautious parser policy. See [Packet Structures](packet-structures.md) for the
 property stream rather than treating the handshake as a width discriminator.
 
+**One reported client-side exception: the NewWorld beta.** The reference table lists the
+NewWorld token `G2N15041` as `CLVER_NW_2_02` ([Versions and Encryption](versions-encryption.md)).
+The build notes in squirelworks' client-reproduction repository (the NewWorld beta 2 folder's
+README, a real exe run in a Wine lab on 2026-11-04; class: token and props seen on the wire,
+not verified against the reference) say that this client itself sends **eight** colour bytes
+(prop 13), not five. Its login then carries props 0, 11, 13, 18, 31 and 33, followed by prop 10
+as a gani name instead of the bow form, and it reads its own props 0 to 45. The author notes
+that the older version notes said seven colour bytes and that the capture shows eight. The
+client has no built-in sword, bow or bombs, and it uses the list type `newworld` on port
+14922. This does not change the rule above for the reference: the width the reference
+writes still follows the server's mode. It does show that an eight-byte client exists, so a
+server that admits `G2N15041` has to run in the new-world mode for the widths to agree.
+
 ## Sword and Shield Bias Forms Are Server-Generation Gates
 
 Sword and shield properties have a compact preset form and a biased custom-image
@@ -369,6 +382,38 @@ if (m_versionId < CLVER_6_015)
 No client, of any version, currently receives `PLO_LISTPROCESSES` from `sendLogin`. The
 comment explains *why* the server no longer sends it (a crash in Windows v6 clients), which is useful
 context if you are ever tempted to re-enable process-list polling.
+
+### The real Windows 6.03r7 client at login (reported)
+
+**Reported, not verified against the reference.** Squirelworks' lab notes
+(`live-runs/real-win10-2026-11-18/README.md`) ran real, unchanged Windows clients on a
+Windows 10 VM against a lab server (real client, real Windows; the server was not the
+reference). For the packed 6.03r7 exe they report two behaviours that bear on the login burst:
+
+- **`PLO_LISTPROCESSES (182)` at the end of the burst crashes it.** The client exited with an
+  access violation in a system library about 13 seconds after login, before it opened its
+  window, on every run and on any port. Without 182 it played normally. Earlier runs of a
+  dumped copy of the same exe under Wine did not crash, so only real Windows shows it. This is
+  the behaviour the reference's commented-out block above guards against
+  (`server/src/player/PlayerClient.cpp:545-549` at origin/beta4, "This causes windows v6 clients
+  to crash"). The comment there names `CLVER_6_015` as the bound; the notes tested 6.03r7 only.
+  A server must not send 182 to a 6.x Windows client.
+- **A "Connecting to <server>..." box stays over the level until both `PLO_ONLINEMODE (168)` and
+  `PLO_SERVERLISTCONNECTED (190)` have arrived.** With both in the burst the box closes as soon
+  as the level is in. On the login-server port the text reads "Connecting to the login server...".
+  The reference sends 168 at the end of its login work (`Player.cpp:775` at origin/beta4), but
+  sends 190 only when the server is connected to the list server
+  (`PlayerClient.cpp:494-496` at origin/beta4, `getServerList().getConnected()`). Taken
+  together, a reference server that is not connected to a list server would, by the notes,
+  leave a 6.03r7 client on the box until the link comes up (`ServerList.cpp:358-370` then sends
+  190 to the logged-in players). That consequence is an inference from the two sources, not
+  something either run observed.
+
+The same notes also report, for 5.x and 6.x clients: after `WANTFILE` for `basepackage.gupd`
+on the login server, the client checks it on the game port with `PLI_VERIFYWANTSEND (47)`
+(a GINT5 CRC-32, then the name), and it asks the login server for its first files (the
+tileset, icons and player art) within about 0.4 seconds of the burst. Both are lab
+observations against a non-reference server.
 
 ### Login order for the player-list status
 

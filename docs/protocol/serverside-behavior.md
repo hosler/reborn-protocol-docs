@@ -168,7 +168,7 @@ in `sendPacketToNearby` exists for a bigmap level that is not a gmap (below).
 
 **Sent to the 3x3** (client packet, handler): `PLI_BOARDMODIFY` on a gmap as `PLO_BOARDMODIFY2`
 (`PlayerClientPackets.cpp:132`), `PLI_SHOWIMGPLAYER` (`:816`), `PLI_HITOBJECTS` (`:1049`),
-`PLI_SHOOT` and `PLI_SHOOT2` (`:1368-1369`, `:1401-1402`), and the `gr.attr` trigger hack, which
+`PLI_SHOOT` and `PLI_SHOOT2` (`:1374-1379`, `:1423-1428` at origin/beta4), and the `gr.attr` trigger hack, which
 sets a player attribute prop (`:1244-1255`). NPC props, show-image and move packets also go
 to the 3x3 around the NPC (`NPC.cpp:263`, `:302`, `:584`, `:588`, `:1671`), and so does the
 props packet of a new NPC (`Server.cpp:1587-1591`) and the carried-NPC props
