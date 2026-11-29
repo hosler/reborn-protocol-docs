@@ -10,7 +10,9 @@ statement here is the notes' report, not a check against a reference server.
 `torque/terrain-512.md` and `torque/protocol19-server.md`, plus the wire chapter of a
 community guide that agrees with them and the README and tests of a community rebuild of
 the 5.12 3D link. The evidence labels (static, lab, capture, inferred) are the ones on the
-connection page. Protocol 24 is the only line the author ran end to end with a real client:
+connection page, with two of ours added there: ours-test (our own code and tests) and
+ours-live (our client against a live third-party server, 2026-11-29). Our implementation is
+described on [3D Implementation Notes](3d-implementation-notes.md). Protocol 24 is the only line the author ran end to end with a real client:
 login, mission start, ghosts, control object, camera, sun, sky, login step 6 and a drawn view
 (lab). The Mac build (protocol 21) is reported to share the packet shapes (static).
 Protocol 19 was never run past the handshake; see the last section. The prose and tables
@@ -109,7 +111,7 @@ Payloads (strings are `pstring`):
 | `RemoteCommandEvent` | `int5` argc, then per argument an `int2` code: 0 empty; 1 `pstring`; 2 tag (`int5` string id); 3 integer (a sign flag, then flag → `int7`, else flag → `int15`, else `int31`). Argument 0 is the command name. |
 | `BigDataStartEvent` | `int16` transfer id, three `pstring`s (s1, s2, s3), `int24` total length, `int3` compression (0 none, 1 zlib, 2 bzip2) |
 | `BigDataChunkEvent` | `int16` transfer id, `int8` length (at most 191), the bytes |
-| `ConnectionMessageEvent` | `u32` sequence, `int3` message, `int11` ghost count (stock ghost-mode messages) |
+| `ConnectionMessageEvent` | `u32` sequence, `int3` message, `int11` ghost count (46 bits; the stock ghost-mode messages, see [Ghost-always delivery and the ready handshake](#ghost-always-delivery-and-the-ready-handshake)) |
 | `TerrainChunkEvent`, `TerrainRequestUpdatesEvent` | see Terrain streaming |
 
 The stock way to send a command name is as a tag: a `NetStringEvent` defines the string,
@@ -140,10 +142,22 @@ flag        field of view -> int8
   index may have all thirteen flags 0: the ghost carries the state.
 - Name the control object only after its ghost create is acknowledged, and only after the
   client's `MissionStartPhase2Ack` (lab; see Mission start). Earlier, even in the same
-  packet as phase 2, the client sticks at login step 4.
-- The camera index must name an acknowledged `Camera` ghost. An index the client cannot
-  resolve logs an error and the rest of the packet is lost. The author's server names the
-  camera in every packet once it exists. No camera flag clears the camera.
+  packet as phase 2, the client sticks at login step 4. That rule is for a server that runs
+  the phases. A server that delivers its world through ghost-carrying events waits for
+  something else first: the client's "ready" answer (see the ghost-always section below).
+- The camera index must name an acknowledged `Camera` ghost. An index the real 5.12 client
+  cannot resolve logs an error and the rest of the packet is lost (lab). The author's server
+  names the camera in every packet once it exists. No camera flag clears the camera.
+- **Reader guidance (ours-live, ours-test).** A game section may name a camera ghost that is
+  created later in the same packet (by a `GhostAlwaysObjectEvent` or the ghost section, both
+  of which follow the game section in the bit stream). A reader that resolves the index
+  while it parses the game section sees no such ghost. Keep the index pending, and resolve
+  it after the packet's events and ghosts are applied; abort only when the ghost then exists
+  and is not a `Camera`. We found this against the third-party server (SharpServer 0.0.40, ours-live), where the
+  camera is named before its ghost exists in the packet. Our reader does this in
+  `reborn-protocol/reborn_protocol/link3d/link.py` (`_pending_camera`), with a test in
+  `reborn-protocol/tests/test_link3d_review_m1b.py`. The same server names a `Camera` as the
+  control object, so a reader must accept either class there.
 
 Client to server:
 
@@ -182,8 +196,11 @@ name). The 5.12 client answers each in native code and raises the GS2 event
 | the first control object (see Game section) | nothing | 5, the 3D view comes up |
 | all TCP file requests answered | nothing | 6 |
 
-The acks have no sequence number, and any other command name is ignored. Ghosts may be sent
-from the start; the client made ghosts without any `ConnectionMessageEvent` exchange (lab).
+The acks have no sequence number, and any other command name is ignored. Ghosts sent
+through the ghost section may start at once; the client made those without any
+`ConnectionMessageEvent` exchange (lab). That holds for ghost-section delivery only: a
+server that delivers through ghost-carrying events is a different case, see the ghost-always
+section below.
 The order the author's server uses, which a real 5.12 accepts (lab):
 
 1. On the client's first data packet, send `MissionStartPhase1` and start ghosting at once:
@@ -212,6 +229,63 @@ given), an `int12` class id, an `int14` bit length and the object's update. What
 client sends back while a `Camera` is its control object, and how login steps run without
 phases, are open. A client of your own should tolerate servers that skip the phases.
 
+Two real servers, then, differ as follows. The author's server (lab) sends the phase
+commands and names a `GameObject` as control object once phase 2 is acknowledged. The
+third-party server (capture, and ours-live on 2026-11-29) sends no phase commands, has no
+`RemoteCommandEvent` in its class table, and names a `Camera` as control object after the
+ghost-always handshake below. A client that insists on either sequence fails against the
+other.
+
+## Ghost-always delivery and the ready handshake
+
+Evidence: ours-live (2026-11-29, our client against SharpServer 0.0.40), matched by the
+behaviour of a third-party Rust client of the notes' author (static,
+`seihai/crates/seihai-ato/src/torque/net/tge.rs`, `connection_answer`, which answers "done"
+with "ready" carrying the same sequence). The server is independent and not an original one.
+
+A server may deliver its whole world as `GhostAlwaysObjectEvent`s, the stock Torque "ghost
+always" route. The stock handshake rides on `ConnectionMessageEvent`: 46 bits, a 32-bit
+sequence, a 3-bit message and an 11-bit count. The message values, as the 4.04r2 client
+numbers them in the third-party Rust client (static), and as our code uses them
+(`reborn-protocol/reborn_protocol/link3d/events.py`, `MSG_*`):
+
+| Value | Name | Sent by |
+|---|---|---|
+| 0 | ghost-always objects done | server |
+| 1 | ready for normal ghosts | client |
+| 2 | end ghosting | neither role of ours sends or answers it |
+| 3 | ghost-always starting (the count is the number of always-ghosts) | server |
+| 4 | send next download | neither role of ours sends or answers it |
+| 5, 6 | datablock pair: 5 server done, 6 client loaded (the Rust client's numbering, from a static read of 4.04r2; a later engine renumbers them) | our code comments them "not used by the 5.12 client" (static) |
+
+Values 5 and 6 are as the sources number them. Nothing here was run on a 4.04r2 client.
+
+What a server of this kind does, and what our live run showed:
+
+1. It sends "starting" (3) and then "done" (0), with the ghost-always events between them.
+   Each message carries a sequence number.
+2. It then **waits** for the client's "ready" (1) carrying the **same sequence** as the
+   "done" before it names a control object or a camera. Our client, which answers it, was
+   given a control object and a camera by the third-party server only after that answer
+   (ours-live).
+3. The client's answer is one guaranteed `ConnectionMessageEvent`, written with the class id
+   from the connect accept's table. Our client sends it only when the table lists that event
+   (our rule: without a class id there is nothing to write).
+
+Our client's rule (`Link3D._answer_connection_message`, ours-test): answer a "done" with a
+"ready" of the same sequence, once per sequence, and resend it on loss like any guaranteed
+event (`reborn-protocol/tests/test_link3d_review_m6s2.py`, the `ready` tests). It is on by
+default and can be turned off. It is the only way our client completed its handshake with
+the third-party server. Our own server does not send these messages and does not wait for
+the answer: it uses the phase route and the ghost section (ours-test).
+
+The `GhostAlwaysObjectEvent` payload is `int12` ghost index, then a flag, then, when the
+flag is 1, an `int12` class id, an `int14` bit length and the object's update. The notes do
+not say what the flag means. Our reader (a port of a community reproduction's reader, ours-test)
+reads it as "an object follows": with 0 the event carries the index and nothing else. The
+live server's events all carried an object. A payload whose class the reader does not know
+is skipped by its bit length; an event for an index that exists is a fresh create.
+
 ## Ghosts
 
 The ghost section ends each data packet:
@@ -230,7 +304,8 @@ flag 0
 - **Scope.** The client has no say in what it is sent. The server decides per client which
   objects are ghosted and when they are deleted. The author's server ghosts every world
   object to every client, with each other player's `GameObject`, and sends a delete when a
-  player leaves. The notes do not describe distance-based scoping. The
+  player leaves. The notes do not describe distance-based scoping. Our server does scope by distance for
+other players; see [3D Implementation Notes](3d-implementation-notes.md). The
   `GhostAlwaysObjectEvent` above is the other way to create an object.
 - **Reliability.** Use the notification rule from Data packets. A lost create is sent
   whole again, a lost update resends its sections, a lost delete repeats. Free an index only
@@ -248,8 +323,8 @@ always written**, including section 7's.
 |---|---|---|
 | 1 | name | `pstring` |
 | 2 | scale | 3 x `f32`; (2,2,2) doubles the shape and (0,0,0) means unset. A live 5.12 showed this is a scale and not a velocity (lab; the static read guessed velocity). |
-| 3 | shape | `pstring` file name (`.dts`, `.dif`, `.3ds`, `.ft`). The client fetches a missing file over TCP. |
-| 4 | skin | `pstring` |
+| 3 | shape | `pstring` file name (`.dts`, `.dif`, `.3ds`, `.ft`). The client fetches a missing file over TCP, and then asks for the textures named inside a `.3ds` (see Shape textures below). |
+| 4 | skin | `pstring`. The client never requests a skin for a `.3ds` shape (lab, notes' `torque/live-512-gameobject-fields-2026-11-25.md`). |
 | 5 | transform | position 3 x `f32`, rotation axis 3 x `f32`, angle `f32` (radians) |
 | 6 | movetype | `pstring`: `interpolate`, `list` or `rigid` creates a movement object |
 | 7 | movement data | read only while a movement object exists: `list` = repeated { flag 1, 8 x 32 bits }, then flag 0; `interpolate` and `rigid` = 3 x 32 + 4 x 8 + 6 x 9 + 1 bits |
@@ -298,6 +373,35 @@ flag -> 2 x u32   flag -> 3 x u32   flag -> 4 x u32   flag -> 3 x u32
   of the 5.12 library with partial lab checks, and no hex vector backs them, so we do not
   copy them here. All five use a quaternion rotation (x, y, z as `f32` and a sign flag for
   w), not the axis-angle of the `GameObject` transform.
+
+## Shape textures
+
+A `.3ds` names its textures inside the file, in its materials. Evidence: lab for a 4.20r6
+client (the notes' `torque/3d-shape-textures-420r6-2026-11-25.md`) and capture for a 5.12
+(`torque/live-512-third-party-session-2026-11-24.md`), both source notes; ours-live for the
+count below.
+
+- The client reads the texture names from the loaded `.3ds`, strips any directory, strips an
+  image extension and lower-cases the name, and asks for that **bare stem** with a normal TCP
+  file request. The 4.20r6 lab run asked once per name and did not ask again after a
+  `PLO_FILESENDFAILED`. A server must therefore answer a request that has no extension by
+  looking the stem up among its images (our server tries `.png`, `.jpg`, `.jpeg`, `.gif`,
+  `.bmp`, `.tga`, `.dds`, case-insensitively, `pygserver/pygserver/filesystem.py`,
+  `find_3d_asset`).
+- A mesh's textures are requested only after the mesh itself has arrived (capture), so the
+  requests come in waves: shapes, then their textures.
+- A skin field is never requested for a `.3ds` shape. Our client does the same and asks for
+  the skin only for other shape types (`pyReborn/pyreborn3d/session.py`).
+- Our live run (ours-live): our client, which reads the names out of each downloaded `.3ds`
+  by the rule above, requested 52 texture names from the third-party server and was served
+  all 52. The run log is not kept in the repository; the figures are from the run report.
+- Reader guidance: the names come from inside a file the server chose. Treat each as hostile
+  (printable ASCII, no path separator, no `..`, a length cap), cap the names one shape may
+  add, and cap the names per session. Ours: 128 per shape, 512 per session, four requests on
+  the wire at once, a 20 s timeout (`pyReborn/pyreborn3d/sanitize.py`, `session.py`).
+- The 4.20r6 lab also found that a freshly downloaded, extension-less texture is not applied
+  that session (the loader looks for `<name>.png`); a texture draws only when a file of that
+  name is already on disk (lab). Whether 5.12 behaves the same was not tested.
 
 ## Terrain streaming
 
@@ -373,6 +477,12 @@ A non-empty s1 sends the text to that weapon's `onReceiveText`. The client sends
 `t weapon,<name>,<params>`; the last is how `triggerserver` arrives. The lab confirmed
 the server-to-client `events` message and that the client ran a GS2 weapon sent as bytecode.
 
+Reader guidance (ours-test): the compression mode and the total length are the sender's
+claims. Inflate with a hard output cap, not to the end of the stream (a stream of 81 bytes
+can inflate to 50 MB with bzip2, about 600 to 1), allow one inflate per datagram, and charge a
+per-link allowance of inflated bytes. Our server accepts modes 0 and 1 only from a client,
+refuses bzip2, and caps a client message at 64 KiB on the wire and 256 KiB inflated.
+
 ## Vectors
 
 From the notes (`torque/udp-session.md`, section 4 and 8), the author's server's encoder,
@@ -424,7 +534,53 @@ What a protocol-24 client of your own must do, following the lab runs:
    `RemoteCommandEvent` that has one plain-string argument, `MissionStartPhase1Ack` or
    `MissionStartPhase2Ack`.
 8. Once the control object arrives, put its position and any transform change in every packet.
-9. Keep TCP alive and answer its file requests. When TCP ends, send `0x26` and close UDP.
+   The control object may be a `Camera`.
+9. Answer a `ConnectionMessageEvent` "done" (0) with "ready" (1) and the same sequence, if the
+   class table lists the event (see the ghost-always section).
+10. Keep TCP alive and answer its file requests. When TCP ends, send `0x26` and close UDP.
+
+## Reader robustness rules
+
+Guidance for implementers, from what our reader and writer had to adopt (ours-test, with the
+live run where marked). These are **not** facts about the original client: they are what
+kept our code correct against recorded vectors, lossy loopback tests and hostile input, and
+each is a choice a reader may make differently. The code is in
+`reborn-protocol/reborn_protocol/link3d/`; the limits are in `limits.py`.
+
+1. **What must not be acknowledged.** A data packet whose game section or event lists cannot
+   be framed (truncated, or a camera index that names a ghost of the wrong class) must be
+   left unacknowledged, so the peer's resend arrives intact. Acknowledging it tells the peer
+   the events were delivered and they are lost for good. The guaranteed-event numbers of the
+   part already read make the resend harmless. A packet whose ghost section alone fails to
+   parse is still acknowledged: its events are already applied. After 16 undecodable data
+   packets in a row our client closes the link.
+2. **Guaranteed-event numbering.** Number guaranteed events 0, 1, 2, per direction. Write the
+   "next in order" flag only when the previous event is in the same packet; the first
+   guaranteed event of a packet carries its low 7 bits. Widen a received number against the
+   next one expected, deliver strictly in order, and hold early ones (at most 128 held). A
+   number 126 or more past the next expected one is outside the sender's window: treat the
+   packet as undecodable. A writer sends no event while it lies 126 or more past the oldest
+   unacknowledged one. A guaranteed event whose framing is intact but whose payload fails to
+   decode still takes its number, or every later event waits behind it.
+3. **One datagram per send instant (server role).** However often the owner polls, a server
+   should emit at most one datagram per poll instant and pace data packets by a timer (ours:
+   one per 50 ms when it has something, one per second idle; at most 30 data packets
+   unacknowledged, then acks only, paced the same way). Otherwise the datagram rate is set by
+   how often the loop runs or how much arrives, not by the link. Our server link does this
+   (`server_link.py`). Our client link does not: like the real client it answers every server
+   data packet at once, and paces only its own data packets (`link.py`).
+4. **Size limits on what you write.** An event or ghost payload of 16384 bits or more wraps
+   the 14-bit length and crashes a real 5.12 (lab, notes). Keep every written payload under
+   it, and a server datagram under about 1200 bytes (ours; the real client asked for 450).
+5. **Bounded inflate.** See the text channel above. The terrain chunk inflate is bounded the
+   same way: at most 32 chunk events per packet, a compressed length under 1024 bytes, an
+   inflated chunk under 4096 bytes.
+6. **Tables.** Cap the class table (1024 entries), the ghost table (4096), concurrent text
+   transfers (8), and the queues of events waiting for the application.
+7. **Bits after the last field** are not always zero; stop at the last field (lab, notes).
+8. **Nothing in a datagram is trusted until it is framed.** Every length is checked against
+   what is left of the packet before it is used, and a datagram that cannot be decoded is
+   dropped and counted, never raised.
 
 ## Protocol 19 and the Mac build
 
@@ -449,3 +605,6 @@ The notes' `torque/protocol19-server.md` has the layouts. We did not copy them.
 - Protocol 19 past the handshake and the protocol-21 differences (one line).
 - Whether a real, original 3D server behaved as the author's does: none of the sources
   has one. The author's server and a third-party one are the only peers seen.
+- What the `GhostAlwaysObjectEvent` flag means beyond "an object follows".
+- A real 5.12's own `ConnectionMessageEvent` answers: we have our client's live run
+  (ours-live) and a third-party client's static answer, not a capture of a real client.

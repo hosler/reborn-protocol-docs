@@ -6,7 +6,8 @@ Game Engine (TGE 1.x). When such a client joins a 3D server, it opens a second c
 Torque UDP connection next to the normal TCP game login. This page describes that second
 connection up to the connect accept, and what the TCP side of a 3D server must do. The
 session after the accept (data packets, events, ghosts, mission start) is on
-[3D Client: Torque Session](3d-client-session.md). The 5.24r3 and later official clients are
+[3D Client: Torque Session](3d-client-session.md). Our own implementation of both sides, and
+what was checked against what, is on [3D Implementation Notes](3d-implementation-notes.md). The 5.24r3 and later official clients are
 reported to have no 3D side (no listed source covers that build). A community-built 6.03
 client that links the 5.12 3D code in is reported in the same notes; it is not an official
 build, and the statement about 5.24r3 and later does not cover it.
@@ -35,10 +36,21 @@ on both pages, all the author's:
 | capture | a real client's session with a third-party server, read from a packet capture |
 | inferred | the author's own inference, flagged as such |
 
-Nothing here is verified by us, apart from three points we checked ourselves: the `3 ` prefix
-(against the list server source), the absence of 3D code in the reference, and the header and
-game-section layout of the short data-packet vectors on the session page (they decode as
-described, with no bits left over).
+Two more labels are ours and are used on both pages and on
+[3D Implementation Notes](3d-implementation-notes.md):
+
+| Label | Meaning |
+|---|---|
+| ours-test | what our own code and tests do (cited as workspace paths); proves our reader and writer agree with the recorded vectors, not that a real client agrees |
+| ours-live | our client run against a live third-party 3D server on 2026-11-29 (SharpServer 0.0.40, an independently written server, not an original one) |
+
+Nothing here is verified by us against the reference or against a real original server. What
+we did check ourselves: the `3 ` prefix (against the list server source), the absence of 3D
+code in the reference, the header and game-section layout of the short data-packet vectors on
+the session page (they decode as described, with no bits left over), the recorded 71-byte
+connect request (our decoder reads every field and re-encodes it bit for bit,
+`reborn-protocol/tests/test_link3d_vectors.py`), and the handshake and session of a client of
+ours against the third-party server above (ours-live).
 
 ## Two connections to one host
 
@@ -84,11 +96,27 @@ reference.
    [Versions and Encryption](versions-encryption.md).
 3. **Pair the two links.** The server ties a UDP link to a TCP session by the **account
    name** (the first connect argument) and the **source IP address**. A 5.x guest sends the
-   literal `guest` there, not the guest name the server assigned.
+   literal `guest` there, not the guest name the server assigned. The recorded real 5.12
+   request (a guest) carries exactly two arguments, `guest` and an empty nickname, and an
+   8-character password string in the join-password field (ours-test; the value is not
+   reproduced here). Two consequences for a server. The password crosses UDP in clear, so
+   treat the link as no more private than the TCP login (which is only obfuscated, see
+   [Encryption](encryption.md)). And for a guest the account argument alone
+   cannot pick a TCP session: an implementer pairing by account and IP needs a further
+   check. Our server also compares the join password with the password the TCP login
+   carried (a keyed digest of it, never the text) and accepts a link only when exactly one
+   logged-in game client matches all three (ours-test,
+   `pygserver/pygserver/world3d/world3d.py`, `World3D.find_player`). That extra check is our
+   choice, not something the notes report the original servers doing. What a real guest
+   client puts in the password field, and whether it equals what the same client sent on
+   TCP, we have not seen.
 4. **Hold the accept.** The author's server does not answer the connect request until that
    account's TCP login has finished. The client repeats the request, so no state is lost. A
    client that gets no accept gives up after about 15 seconds and reports that the 3D
-   connection could not be established. The community rebuild resends every 500 ms.
+   connection could not be established. The community rebuild resends every 500 ms. Our
+   server does the same: a connect request whose account has no matching TCP login gets no
+   reply at all, and our own client therefore starts its UDP link only after the TCP login
+   has finished (ours-test; this differs from the real client, which starts both together).
 5. **Send `PLO_SERVERLISTCONNECTED` (190)** after the login. Without it the client's
    "Connecting..." window stays over the 3D view even at login step 6. The reference sends
    it at login (`server/src/player/PlayerClient.cpp:494-496`); see
