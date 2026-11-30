@@ -79,7 +79,10 @@ client shows "You have been disconnected from the game server." and sends a Torq
 disconnect (`0x26`). In the other direction, when the UDP side times out the client reports
 that the 3D server connection timed out and drops the TCP side too (static). While in 3D mode
 the client ignores TCP level boards, warps and flag packets. The level, flags and weapons for
-the 3D session arrive over UDP (static).
+the 3D session arrive over UDP (static). A third-party server delivered its script weapons over
+TCP as well as over the link, and one guide says a weapon received in 2D also runs in 3D; our
+client runs both copies (ours-live). Whether a real client ignores TCP weapons in 3D mode is
+not established; see [3D Client: Text Channel and Scripts](3d-client-scripts.md).
 
 ## What the TCP side of a 3D server must do
 

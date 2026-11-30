@@ -36,6 +36,7 @@ implementation guidelines for Reborn servers and clients.
    protocol/udp-peer-channel
    protocol/3d-client-torque-connection
    protocol/3d-client-session
+   protocol/3d-client-scripts
    protocol/3d-implementation-notes
 
 .. toctree::

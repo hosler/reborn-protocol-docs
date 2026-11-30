@@ -12,7 +12,8 @@ community guide that agrees with them and the README and tests of a community re
 the 5.12 3D link. The evidence labels (static, lab, capture, inferred) are the ones on the
 connection page, with two of ours added there: ours-test (our own code and tests) and
 ours-live (our client against a live third-party server, 2026-11-29). Our implementation is
-described on [3D Implementation Notes](3d-implementation-notes.md). Protocol 24 is the only line the author ran end to end with a real client:
+described on [3D Implementation Notes](3d-implementation-notes.md). The text channel and the script
+surface have a page of their own, [3D Client: Text Channel and Scripts](3d-client-scripts.md). Protocol 24 is the only line the author ran end to end with a real client:
 login, mission start, ghosts, control object, camera, sun, sky, login step 6 and a drawn view
 (lab). The Mac build (protocol 21) is reported to share the packet shapes (static).
 Protocol 19 was never run past the handshake; see the last section. The prose and tables
@@ -165,7 +166,8 @@ Client to server:
 flag        first person
 f32 x 3     position of the control object (zeros before there is one)
 flag        -> int12 ghost index of the control object (or of what it rides on)
-flag        the client controls that object -> its update, a GameObject update
+flag        the client controls that object -> its update, a GameObject update;
+            with a Camera as control object, two more flags follow (camera mode, follow ghost)
 flag        field of view -> int8 (1 to 179)
 ```
 
@@ -225,9 +227,11 @@ without them: no `MissionStartPhase` commands, no `RemoteCommandEvent` in the cl
 the world delivered as `GhostAlwaysObjectEvent`s, a `Camera` as the control object,
 connect sequence 0 and no terrain (capture). The client linked, built the world and drew it.
 A `GhostAlwaysObjectEvent` carries an `int12` ghost index, a flag (its meaning is not
-given), an `int12` class id, an `int14` bit length and the object's update. What the
-client sends back while a `Camera` is its control object, and how login steps run without
-phases, are open. A client of your own should tolerate servers that skip the phases.
+given), an `int12` class id, an `int14` bit length and the object's update. How login steps
+run without phases is open. What the client sends back while a `Camera` is its control object is
+answered by the notes' lab run: the GameObject layout plus two extra `Camera` flags (see
+[3D Client: Text Channel and Scripts](3d-client-scripts.md)). A client of your own should tolerate
+servers that skip the phases.
 
 Two real servers, then, differ as follows. The author's server (lab) sends the phase
 commands and names a `GameObject` as control object once phase 2 is acknowledged. The
@@ -468,14 +472,17 @@ s2 is the type:
 | s2 | Meaning |
 |---|---|
 | `set`, `unset` | one flag |
-| `events` | lines `s <flag>` and `t <target>,<kind>,<action>,<params>` |
+| `events` | server to client: lines `s <flag>` and `t <target>,<kind>,<action>,<params>`; client to server below |
 | `addweapon`, `weaponscript`, `deleteweapon` | s3 is the weapon name; scripts are sent as GS2 bytecode |
 | `addnpc`, `setmaterials`, `rpg` | other actions |
 
 A non-empty s1 sends the text to that weapon's `onReceiveText`. The client sends one
 `events` message (s1, s3 empty) with lines `w <weapon>`, `s <name>=<value>` and
-`t weapon,<name>,<params>`; the last is how `triggerserver` arrives. The lab confirmed
-the server-to-client `events` message and that the client ran a GS2 weapon sent as bytecode.
+`t <kind>,<name>,<params>`, kind `weapon` or `gui`; the last is how `triggerserver` arrives. The
+lab confirmed the server-to-client `events` message and that the client ran a GS2 weapon sent as
+bytecode. The line grammars, which formats are byte-checked, the two further line types real
+clients send and the weapon and script surface are on
+[3D Client: Text Channel and Scripts](3d-client-scripts.md).
 
 Reader guidance (ours-test): the compression mode and the total length are the sender's
 claims. Inflate with a hard output cap, not to the end of the stream (a stream of 81 bytes
@@ -534,7 +541,8 @@ What a protocol-24 client of your own must do, following the lab runs:
    `RemoteCommandEvent` that has one plain-string argument, `MissionStartPhase1Ack` or
    `MissionStartPhase2Ack`.
 8. Once the control object arrives, put its position and any transform change in every packet.
-   The control object may be a `Camera`.
+   The control object may be a `Camera`; then write the camera mode and follow flags after the
+   update.
 9. Answer a `ConnectionMessageEvent` "done" (0) with "ready" (1) and the same sequence, if the
    class table lists the event (see the ghost-always section).
 10. Keep TCP alive and answer its file requests. When TCP ends, send `0x26` and close UDP.
@@ -601,7 +609,8 @@ The notes' `torque/protocol19-server.md` has the layouts. We did not copy them.
 
 - Replicator, `fxSunLight` and `WaterBlock` layouts: static read, thin lab checks, no vector.
 - Movement data (section 7) and what the client echoes while a script moves it.
-- The client's behaviour with a `Camera` as control object, and login steps without phases.
+- Login steps without phases. (The client's packets with a `Camera` as control object are
+  answered by the notes' lab run; our server's reading of them is not confirmed by a real client.)
 - Protocol 19 past the handshake and the protocol-21 differences (one line).
 - Whether a real, original 3D server behaved as the author's does: none of the sources
   has one. The author's server and a third-party one are the only peers seen.
