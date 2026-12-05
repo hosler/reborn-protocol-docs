@@ -377,6 +377,9 @@ flag -> 2 x u32   flag -> 3 x u32   flag -> 4 x u32   flag -> 3 x u32
   of the 5.12 library with partial lab checks, and no hex vector backs them, so we do not
   copy them here. All five use a quaternion rotation (x, y, z as `f32` and a sign flag for
   w), not the axis-angle of the `GameObject` transform.
+  What the client does with the replicator fields (the cell grid, the box test on a cell's
+  corner, the dead spot in the origin cell) and how our code follows it is on the
+  [implementation notes](3d-implementation-notes.md#ground-cover-replicator-ghosts-and-grass).
 
 ## Shape textures
 
@@ -607,7 +610,8 @@ The notes' `torque/protocol19-server.md` has the layouts. We did not copy them.
 
 ## What the sources do not back well enough
 
-- Replicator, `fxSunLight` and `WaterBlock` layouts: static read, thin lab checks, no vector.
+- Replicator, `fxSunLight` and `WaterBlock` layouts: static read, thin lab checks, no real-client
+  vector (for the replicators, the one vector is the third-party engine reproduction's own test).
 - Movement data (section 7) and what the client echoes while a script moves it.
 - Login steps without phases. (The client's packets with a `Camera` as control object are
   answered by the notes' lab run; our server's reading of them is not confirmed by a real client.)

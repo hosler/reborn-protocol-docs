@@ -19,6 +19,11 @@ VM (`3b9bada`) are committed; so are pygserver's `world3d/` package with its scr
 related link changes were still in the working trees. The script-facing wire facts are on
 [3D Client: Text Channel and Scripts](3d-client-scripts.md).
 
+Added 2026-12-04: replicator ghosts and their cell placement in the link library
+(`reborn-protocol` `be415b7`, `312c6f8`, `749dcd4`, `b93d8bb`), grass on pygserver's derived
+world (`pygserver` `ee44cd9`), and the grass drawing, the shader hint and the per-server shader
+choice of `pyreborn3d` (`pyReborn` `e716e8c`, `3cd92c5`).
+
 ## The three components
 
 | Component | Where | Does |
@@ -71,13 +76,14 @@ and IP alone would let anyone behind the same NAT claim another player's link.
 
 ### Server options and the world file
 
-Two options in `serveroptions.txt` (read once at start; ours-test,
+Options in `serveroptions.txt` (read once at start; ours-test,
 `pygserver/pygserver/config.py`):
 
 | Option | Default | Meaning |
 |---|---|---|
 | `enable3d` | `false` | `true` opens the UDP endpoint on `serverport + 1` and serves the world. With it off the server loads no 3D code and sends exactly the bytes it did before (a golden test pins this, `pygserver/tests/test_world3d_tcp.py`). |
 | `world3dfile` | `config/world3d.json` | The world file. A relative path inside the server directory only: no absolute path, no `..`, and the real path (symlinks followed) must stay inside the real server directory and be a regular file. |
+| `world3dgrass` | `true` | A derived world sends grass as replicator ghosts. `false` sends none. See [Ground cover](#ground-cover-replicator-ghosts-and-grass). |
 
 A world file that does not load, or a UDP port that cannot be bound, switches 3D off with an
 error in the log; the server then runs and registers as a plain 2D server.
@@ -116,6 +122,7 @@ object; only `spawn` is required.
 | `objects` | up to 1024 of `name` (unique, case-insensitive) and `position`, with optional `shape`, `skin`, `rotation` (axis and angle, axis not zero), `scale` and `ground` (true: the z of `position` is metres above the terrain) |
 | `spawn` | where a player appears; must lie inside the terrain's extent (+-128 squares); `groundspawn` true makes its z a height above the terrain |
 | `weapons3d` | optional list of at most 64 weapon names (unique, case-insensitive) whose script the server sends over the link; see the script traffic section |
+| `replicators` | optional list of at most 16 ground-cover boxes the client grows itself; see [Ground cover](#ground-cover-replicator-ghosts-and-grass) |
 | `camera` | optional offset of the follow camera |
 | `playershape` | optional shape of every player's object |
 
@@ -313,8 +320,26 @@ focused chat or GUI text field takes the keyboard.
 
 ## Server shaders
 
-Opt-in: `--server-shaders` on the client, off by default. Reason: a server's `vertexshader` and
-`pixelshader` text is code that the real 5.12 hands straight to the graphics driver. We do not.
+Opt-in, off unless the user allowed that server (ours-test, `pyReborn/pyreborn3d/app.py`,
+`pyReborn/pyreborn3d/launcher_prefs.py`). Reason: a server's `vertexshader` and `pixelshader` text
+is code that the real 5.12 hands straight to the graphics driver. We do not.
+
+**Who decides.** In order: the command line for this run, then the choice stored for the address
+the client dialled, then off.
+
+- `--server-shaders` turns them on and `--no-server-shaders` forces them off for one run (the two
+  exclude each other). Neither is stored.
+- The choice is kept per address (`host:port` as dialled, never a name the server sent) in the
+  launcher's `launcher.json` (mode 0600, no account or password in it; the 64 newest "on" entries
+  are kept). In the launcher, `S` (or R1 on a pad) flips it for the selected server; the default
+  is off.
+- In a session, a server that sends a shader pair while they are off gets one stderr line and a HUD
+  line for 10 s that say so. After that, **Ctrl+F4 pressed twice** within 5 s turns them on for
+  that server, at once, and stores the choice. The first press shows a prompt drawn by the client
+  that names the dialled address. The chord is swallowed by the client: scripts and the script GUI
+  never see it, it does nothing before a pair was skipped, and it does nothing under
+  `--no-server-shaders`.
+
 Behind the flag the text goes through our own pipeline first (ours-test,
 `pyReborn/pyreborn3d/render/server_shaders.py`):
 
@@ -359,8 +384,167 @@ model matrix includes the object's scale, because that is how the real client pa
 
 **Why it stays opt-in.** The pipeline is a validator in front of the driver, not a sandbox: a
 driver bug reachable from validated text is not ours to rule out. The look the shaders give
-has not been compared with a real 5.12 screenshot. The default client
-therefore ignores shader text and applies the scripts' Sky and Sun writes natively.
+has not been compared with a real 5.12 screenshot. A server the user has not allowed
+therefore has its shader text ignored, and the scripts' Sky and Sun writes are applied natively.
+The hint above is the only sign of it: a hosted script that drives the character's poses through
+a shader leaves the character in its default pose until the server is allowed.
+
+## Ground cover: replicator ghosts and grass
+
+The 5.12 client grows ground cover (grass, scattered shapes) itself. The server only sends a
+small ghost that says where, and the client places every copy. Three ghost classes carry it:
+`DynamicShapeReplicator`, `DynamicGrassReplicator` and `DynamicGrass` (the last two derive from the
+first and share its update reader). This section keeps three kinds of statement apart.
+
+### Wire facts
+
+The update is a whole `GameObject` update followed by the replicator's own part (a continuation flag, then 20 fields: seed, the
+comma separated `shapefiles` text, radius, minimum and maximum count, the box, scale and
+rotation ranges, height offset, the allow flags, slope limit and so on). The layout is in the
+notes' `torque/replicators-512.md` (static read of the 5.12 library, with lab checks) and is not
+copied here, as on the [session page](3d-client-session.md). Two facts matter to a server author:
+`radius`, `mingridobjects` and `maxgridobjects` are **plain 8-bit values with no sign flag** (a
+writer that adds one doubles all three, lab), and the box is in whole world metres (signed 16-bit).
+For the grass classes `shapefiles` names textures, not shapes. Our reader and writer
+(`reborn-protocol/reborn_protocol/link3d/objects.py`, `ReplicatorState`) agree with each other
+and with one vector taken from the third-party engine reproduction's own test
+(`reborn-protocol/tests/test_link3d_replicators.py`, ours-test). No real client has been sent
+bytes from our writer.
+
+### What the reference client does (the notes; one author)
+
+From `torque/replicators-512.md` and `torque/grass-512-sweep-2026-11-27.md`: a static read of the
+binary and lab runs of a real 5.12, by one author, with no second source. Our library reproduces
+them (below). Each rule is marked when the notes call it only inferred.
+
+- **The block follows the control object, not the replicator.** Cover grows on 8-unit cells in
+  a (2r+1) by (2r+1) block around the cell of the control object (the avatar), r clamped to 1 to
+  64. Where the replicator object stands does not matter (lab), with one unexplained exception
+  the notes record: a replicator object standing on the spot at (-124, 132) left it bare.
+- **A cell is admitted or dropped whole, by its corner.** A cell grows only when its corner
+  `(8 cx, 8 cy)` lies in the box: `boxmin.x <= x < boxmax.x` and the same for y. There is **no
+  per-piece x/y test**. A box cannot cut through a cell, and a piece of an admitted cell may lie
+  up to 4 m outside the box's edge. (The notes: a box of (-1, -1) to (1, 1) allows exactly one
+  cell, the one whose corner is the world origin.) The box's z range applies to each piece's
+  ground height, `boxmin.z <= z < boxmax.z`.
+- **Each cell has its own stream.** Stock Torque's R250 generator, seeded with
+  `seed + 256 (cy & 255) + (cx & 255)`, `cx` and `cy` being the corner divided by 8, cut toward
+  zero. The count is `min + r mod (max - min + 1)` from the first number, or just `min` when the
+  two are equal (no draw). Counts clamp to 0 to 20 for shapes; a minimum above the maximum raises
+  the maximum.
+- **Shapes** stand at random within 4 m of the corner. **Grass** uses a regular sub-grid: for n
+  pieces, `cols = min(16, floor(sqrt n))` (at least 1) and `rows = min(16, floor(n / cols))`,
+  `cols x rows` pieces (5 becomes 4), piece i at `((i mod cols) / cols - 0.5) 8` and
+  `((i div cols) / rows - 0.5) 8` from the corner. The clamp for grass counts, 0 to 100, is the
+  third-party port's, not the notes'.
+- **Ground.** A ray from z 2000 down to -2000 finds the ground; no hit drops the piece. The slope
+  limit drops a piece when `sin(90 - slope)` is greater than the surface normal's z.
+- **The dead spot.** With the control object anywhere in the origin cell (|x| < 8 and |y| < 8)
+  nothing grows at all, for shapes and for the grass classes (lab: the conformance case C031 and the
+  2026-11-27 grass sweep). One cell out in any direction a full patch grows. There is no radius
+  threshold for grass.
+
+Not in the notes, so open: the piece's yaw and tilt draws, the size of a grass card, and any
+cap on the number of pieces.
+
+### Our library (ours-test)
+
+`reborn-protocol/reborn_protocol/link3d/replicate.py`, a modified port of the third-party engine
+reproduction's `render/replicate.cpp`, checked against the notes
+(`reborn-protocol/tests/test_link3d_replicator_cover.py`; its vectors,
+`reborn-protocol/tests/fixtures/link3d_replicate_vectors.json`, are the port's own output on the
+same inputs, not a real client's). It is pure data:
+no I/O, clock or renderer.
+
+Where the notes and the port differ it follows: the notes for the box's upper z bound and the slope
+limit (for every limit, including 0); the port for the centre cell, which it rounds half up
+(`floor(x / 8 + 0.5)`) because that was the only rule that fit the port's lab runs, where the notes
+say only "snapped to the grid". The dead spot test uses the cell cut toward zero.
+
+Our own, not the reference's:
+
+- **Instance cap.** At most 20000 pieces in all, over every replicator. The number is the port's
+  `kMaxReplicas`; the notes record no cap of the real client. A cell that does not fit whole
+  waits for room, where the port cuts it.
+- **Bounded work.** `CoverSet` places a little each frame, nearest cell first (ring by ring),
+  and shares one work budget (250 units a step by default) and the one instance total over all
+  replicators, so a block of 129 by 129 cells, or ground that never answers, cannot stall a
+  frame. The one-call `place` stops at 200000 work units.
+- **Lazy R250.** The generator derives only the table words a cell draws. Its streams are the
+  eager seeding's, draw for draw (tested over ten thousand seeds); a cell that draws many numbers
+  completes the table and is charged for it.
+- **`origin_dead_spot`.** `False` drops the dead spot: the block then centres on the rounded
+  position even in the origin cell. This is **not** the reference's behaviour (it grows nothing
+  there). Every cell's own content is unchanged.
+- **Hostile input.** A non-finite float is replaced, counts and radius are clamped, and a ghost
+  whose update cannot be read is counted and the next ghost still lands.
+- **Not modelled**, as in the port: surface type and exclusion, terrain alignment, interiors,
+  statics and water as ground (only terrain is tried), animated shapes' extra draw, and the
+  radius floor the notes saw on grass early on (the later sweep found none).
+
+### Our server
+
+Option `world3dgrass` in `serveroptions.txt` (default `true`; `false`, `0`, `no` or `off` turn it
+off; pygserver only, the reference has no such option; ours-test, `pygserver/pygserver/config.py`).
+On a world derived from a map (`pygserver/pygserver/world3d/derive_cover.py`, derive version 11)
+the server cuts the walkable grass into the client's 8 m cells and sorts them into two tiers.
+
+- A **full cell** has at least 39 of its 64 tiles usable grass (60 %) and at most 4 sand or swamp
+  tiles. Full cells are covered by disjoint rectangles, largest first, one replicator each, named
+  `Grass<k>`: 49 to 100 pieces a cell.
+- A **shore cell** has at least 26 usable grass tiles (40 %) and more than 4 but at most 24 sand or
+  swamp tiles. Shore cells are covered the same way by at most 3 rectangles, named `Shore<k>`, with
+  14 to 30 pieces a cell (0.3 of the full range), so the grass thins out toward a beach. The full
+  boxes take the remaining `16 - n_shore` of the scene's cap of 16 (`MAX_REPLICATORS`).
+
+Both tiers are `DynamicGrassReplicator`s whose box (`[8 a0, 8 b0, 8 a1 + 1, 8 b1 + 1]`) admits
+exactly those cell corners, with radius 4, scale 0.9 to 1.4, slope 30 degrees, a ground band of -1
+to 2 m and the generated card texture `tuft.png`. The trade-off: the client's count is per
+replicator and a box admits whole cells, so thinning needs separate boxes, and because the client
+tests the corner only, some pieces of a shore cell (as of any used cell) land on its sand tiles,
+up to 4 m from the corner. The replicators are ghosted after the last scene object, so they do
+not delay the first view. A derived world whose start falls outside the window spawns the player
+at the origin (`pygserver/pygserver/world3d/derive.py`), in the reference client's dead spot: a
+real client would see no cover until the player steps one cell out (inferred from the notes' rule;
+not seen).
+
+Version 11 also gives rock, not grass, as the material of a ground cell whose four corner heights
+span more than 1 m (`STEEP_SPAN`, `_steep_cells` in `derive.py`), so grass is not grown on a cliff
+face. It changes the material only, not collision.
+
+A hand-written `world3d.json` may list its own under `replicators`: entries of `name` (unique),
+`box` (`[x0, y0, x1, y1]` in whole metres, x0 < x1, y0 < y1) and `shapes`, with optional `kind`
+(default `DynamicGrassReplicator`), `radius` (1 to 64, default 5), `count` (`[min, max]`, whole
+numbers, up to 100 for grass and 20 for shapes, default `[9, 12]`), `scale`, `z`, `slope` (0 to
+90, default 30), `offsetz` and `seed` (default: the list position). With the option off the scene is
+what the derive of before grass made, byte for byte (ours-test,
+`pygserver/tests/test_world3d_cover.py`).
+
+### Our client
+
+(ours-test, `pyReborn/pyreborn3d/cover.py`, `pyReborn/pyreborn3d/render/grass.py`.) Only the grass
+classes are drawn. A shape replicator is held and counted, never drawn: the renderer has no
+instanced shape draw. Each piece is two crossed upright alpha-cut cards of 0.6 m times the piece's
+x and y scale, lit and fogged like the terrain, and shrunk to nothing between 60 % and 100 % of the
+replicator's radius, so the cover has no hard edge. The upright crossed shape, the 0.05 m the cards
+sink into the ground and the fade are our choices; the 0.6 m side is the port's measured value
+(an overhead ruler, as the port's header says). Limits, because the server is untrusted: 32 replicators, 8 distinct
+textures over all of them, 8 names read from one ghost. A ghost whose textures are not loaded is
+not stepped. New terrain restarts the cover, once chunks have been quiet for 0.25 s (at most 2 s
+of waiting), so a stream of chunks does not wipe it over and over.
+
+**`--grass-layout natural|reference`** (default `natural`):
+
+- `reference` draws the documented layout exactly: the regular sub-grid per cell, and the dead
+  spot.
+- `natural` is **our own visual choice, not protocol**. The reference's regular rows read as a
+  planted field, so each piece is moved by a fixed pseudo-random offset when its row is made (the
+  height is taken again at the moved point), and cover also grows in the origin cell
+  (`origin_dead_spot=False`), because a derived world whose start falls outside the window spawns the player there. The library's
+  instances, the counts and the HUD numbers are the same in both modes.
+
+Neither mode has been compared with a real 5.12 screenshot, and the grass has not been seen in a real
+window on the hosted server.
 
 ## Controller input
 
@@ -441,7 +625,7 @@ Every file and number the client receives is hostile (ours-test, `pyReborn/pyreb
 | **The same server, scripted run** (ours-live, from 2026-11-29; screenshots and logs are in the workspace scratchpad, no automated test depends on it) | The server's four weapon scripts, delivered over TCP and again over the link, load and run on our script host without a decode or VM error; the avatar walks and turns from keys fed through our script input path, with the chase camera and the free camera; the scripts find the Sky, the Sun and the other scene objects by name and write their properties and shader text; the world is lit and fogged from the scripts' writes, natively and, with `--server-shaders`, through our translated shaders; the character's facing is right after the object rotation fix | The same server and the same author's scripts, so a shared misreading of a convention would pass; nothing about a real client, its timer pace or its shader compile; the server's reading of the scripts' `sendtext` was not seen |
 | **A recorded real-client readback** (the notes' conformance case C030, a real 5.12, lab) | The sense of an object's `eulerrotation`, which our host now follows (`pyReborn/pyreborn3d/scripts/scene_overrides.py`) | Only the cases that were read back; the camera's sense rests on the guide and the decoded scripts |
 | **Our compiler against the third-party compiler** (static comparison of containers, 2026-11-29) | The container differences listed on the scripts page; our output has no cached-variable opcodes | That a 5.12 runs our output over the text channel |
-| **Our tests of the script host** (`pyReborn/tests/unit/test_pyreborn3d_scripts*.py`, `test_pyreborn3d_server_shaders.py`, `test_pyreborn3d_gamepad.py`, `pygserver/tests/test_world3d_text.py`, `pygserver/tests/test_world3d_weapons_account.py`, `reborn-protocol/tests/test_link3d_textproto.py`) | The budget, strikes, metering, validation, translation, routing and push rules behave as written; the text codec reproduces the one recorded client vector | Nothing about a real client or real hardware |
+| **Our tests of the script host** (`pyReborn/tests/unit/test_pyreborn3d_scripts*.py`, `test_pyreborn3d_server_shaders.py`, `test_pyreborn3d_shader_hint.py`, `test_pyreborn3d_launcher.py`, `test_pyreborn3d_gamepad.py`, `test_pyreborn3d_cover.py`, `pygserver/tests/test_world3d_cover.py`, `reborn-protocol/tests/test_link3d_replicator_cover.py`, `pygserver/tests/test_world3d_text.py`, `pygserver/tests/test_world3d_weapons_account.py`, `reborn-protocol/tests/test_link3d_textproto.py`) | The budget, strikes, metering, validation, translation, routing and push rules behave as written; the text codec reproduces the one recorded client vector | Nothing about a real client or real hardware |
 
 ## What only a real client can confirm
 
@@ -452,7 +636,8 @@ These stay unconfirmed until one does:
    phase order, the ghost section, and the order of control object and camera.
 2. That a real client reaches login steps 5 and 6 on our server, and shows a drawn view.
 3. The layouts we write with no vector: `TerrainBlock`, `Camera` (and its data in the game
-   section), and the `fov` entry.
+   section), the `fov` entry, and the three replicator classes (the one vector is the third-party
+   engine reproduction's, not a real client's).
 4. That a real client's streamed terrain from our chunks matches its cache stamps, so that
    chunks are not resent every visit.
 5. Whether a real client writes a trailing ghost-section flag in its own packets (our server
@@ -475,3 +660,7 @@ These stay unconfirmed until one does:
     timers, and whether `sendtext` from a 3D script goes over TCP or the link.
 12. Our gamepad mapping on real hardware, and the camera's rotation sense beyond the readbacks
     we have (the object sense is read back from a real client; the camera's is not).
+13. Whether a real 5.12 accepts our replicator ghosts and grows cover where the library says
+    (the box test on a cell's corner, the sub-grid, the dead spot at the spawn), and what a real
+    client does with a ghost that arrives with no shape or texture loaded. The notes' rules rest
+    on one author's static read and lab runs.
