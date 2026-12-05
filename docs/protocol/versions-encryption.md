@@ -398,7 +398,7 @@ message "Your client type is unknown."
 | 0, token does not resolve | `PLTYPE_CLIENT` | GEN_3: zlib bundle, then one inserted byte per packet | present | zlib bundle, no cipher | 1.41 and any unrecognised token (see the downgrade below) |
 | 4 | `PLTYPE_CLIENT2` | GEN_4: bzip2 bundle, XOR over the first 4 groups | present | bzip2 + XOR (`CFileQueue.cpp:241-264`) | 2.19 – 2.21, 3.x – 3.01 (the server's own log text) |
 | 5, and any value that reaches `default:` | `PLTYPE_CLIENT3` | GEN_5 | present | per-bundle type byte, XOR (`CFileQueue.cpp:266-308`) | 2.22+ (includes 6.037) |
-| 8 | `PLTYPE_WEB` | GEN_1: raw, no bundle compression | present | raw (`CFileQueue.cpp:198-214`) | Web/embed clients |
+| 8 | `PLTYPE_WEB` | GEN_1: bundle used as it arrives, no decompression, no cipher | present | raw: no length prefix, no compression, no cipher (`CFileQueue.cpp:198-214`) | Web/embed clients; see [the web client type](#the-web-client-type-8) |
 
 All of this is read from `PlayerClient::handleLogin` (`PlayerClient.cpp:288-422`; the switch
 at `:301-317`, the key and version reads at `:326-346`). The server's output cipher is set
@@ -416,6 +416,45 @@ overrides exactly four methods: `warp`, `enterLevel`, `sendStaticLevelData` and
 burst, packet handlers and properties are all `PlayerClient`'s, so the "original client"
 path covers only level entry. Its differences are in
 [Server-Side Behavior](serverside-behavior.md).
+
+### The web client type (8)
+
+`PLTYPE_WEB` is `PLTYPE_ANYCLIENT` (`PlayerLogin.cpp:85`), so `PlayerLogin::msgLoginPacket`
+hands it to a plain `PlayerClient`. It is a normal game client on the GEN_1 codec, and every
+client check applies: the allowed-versions check, the player limit, the localhost and list-server
+verification (`PlayerClient.cpp:390-447`) and the bans, staff-only, admin-IP and double-login
+checks in `Player::sendLogin` (`Player.cpp:675-754`). `isRC()` and `isNC()` are false for it,
+so no RC or NC path is reachable. For the double-login rule it counts as a client
+(`Player.cpp:737-738`).
+
+- **Login packet.** The login frame is decoded like every other type's, `[uint16 big-endian
+  length][zlib data]` (`IPacketHandler.h:242-251`, `:263-272`, with the connection's initial
+  GEN_3 codec). The layout is the key-byte layout: the version id is still `CLVER_UNKNOWN`, so
+  the key branch runs (`PlayerClient.cpp:335-346`): `GCHAR 8`, `GCHAR key`, 8-byte version,
+  account, password, identity string. `Encryption.reset(key)` has no effect on GEN_1 and the
+  output codec is not set again, because GEN_1 is not above GEN_3 (`:340-341`). The version id
+  comes from `getVersionID` (`Player.cpp:1798-1801`).
+- **Later inbound frames.** Still `[uint16 big-endian length][bundle]`, but the bundle is used
+  as it arrives: `processPacketBundle` returns at once for GEN_1, with no decompression and no
+  decryption (`IPacketHandler.h:253-259`). The bundle is then split on `\n`
+  (`PLI_RAWDATA` rules as for any generation).
+- **Outbound.** The `GEN_1` arm of the file queue writes the scratch buffer as it is: no length
+  prefix, no compression, no cipher (gs2lib `CFileQueue.cpp:198-214`). Packets keep their
+  trailing `\n`, and a raw-data packet keeps its `PLO_RAWDATA` announcement
+  (`CFileQueue.cpp:97-106`, GEN_5 or lower). A reader therefore sees plain text packets with no
+  framing, starting with `PLO_SIGNATURE (25)`. The WebSocket fix-up at `:207-208` applies only
+  to WebSocket sockets.
+
+### The NPC-server type (2)
+
+`PLTYPE_NPCSERVER` dispatches to a `PlayerNPCServer` (`PlayerLogin.cpp:96-97`), which does not
+override `handleLogin`. The base `Player::handleLogin` returns `false` (`Player.cpp:670-673`),
+so `msgLoginPacket` calls `disconnect()` (`PlayerLogin.cpp:120-121`). With an empty message
+that sends no `PLO_DISCMESSAGE` and flushes an empty queue (`Player.cpp:498-509`). No cipher
+switch, key, version or account is read, no account is loaded, and no rights or
+allowed-versions check runs: the connection closes with no reply bytes. A remote login with
+this type is refused that way. The server's own NPC-server connection does not log in through
+this path.
 
 ### The GEN_2 → GEN_3 downgrade
 
@@ -501,10 +540,67 @@ handled (`PlayerLogin.cpp:79-120`, `PlayerClient.cpp:298-317`). RC2 (type 6) swi
 GEN_5 (`PlayerRC.cpp:146-156`). NC (type 3) always gets GEN_2, which is zlib only and reads
 no key (`PlayerNC.cpp:111-127`, `IPacketHandler.h:263-266`).
 
+#### The first server frame of a GEN_5 session is ciphered
+
+The plain-zlib rule above is for the **login frame the client sends**. The first frame the
+**server** sends on a GEN_5 session (every 2.22+ client, type 5, and RC2, type 6) is typed and
+ciphered like every later frame. `PlayerClient::handleLogin` sets the output codec to GEN_5
+with the login key before anything is queued (`PlayerClient.cpp:337-341`; RC2 the same,
+`PlayerRC.cpp:158-166`), so the first `sendCompress` already goes through the GEN_5 arm of the
+file queue and the output iterator advances from that frame on. The frame is
+`[uint16 length][compression type][XOR-ciphered body]` (gs2lib `CFileQueue.cpp:266-308`), with
+the length counting the type byte. Only GEN_2 and GEN_3 send plain zlib (`:216-239`); GEN_4
+sends bzip2 and XOR from its first frame (`:241-264`). Text that says the first server frame is
+plain zlib is wrong for GEN_5.
+
+The server picks the type from the size of the bundle before compression (`:271-281`): up to 55
+bytes `0x02`, uncompressed; 56 to `0x2000` bytes `0x04`, zlib; over `0x2000` bytes `0x06`, bzip2.
+The XOR then covers at most 12 groups for `0x02` and 4 for the other two
+(`setIterationLimitFromCompressionType`, gs2lib `CEncryption.cpp:169-185`). On the way out the
+output codec's `allowPartialIteration` keeps its default `true`, and an uncompressed frame sets
+it `true` again for that frame (`CFileQueue.cpp:290-293`, `:307`); nothing in the server clears it
+on the output codec. The server only clears the flag on the **input** codec, for a client whose
+version id is `CLVER_4_0211` to `CLVER_5_12` (`PlayerClient.cpp:348-350`). The group count is
+`ceil(len / 4)`, capped by the limit (`CEncryption.cpp:76-78`), so only the first 16 bytes of a
+`0x04` or `0x06` frame and the first 48 bytes of a `0x02` frame are ciphered. The partial last
+group is ciphered only when the cap does not bind: length 16 or less for `0x04` and `0x06`,
+48 or less for `0x02` (a 49 to 55 byte `0x02` frame has only its first 48 bytes ciphered). See
+[Partial last group](encryption.md#partial-last-group-the-reference-rule).
+
+Recorded against the reference at `:14900` on 2026-12-04: a 2.22 client (version `GNW03014`,
+type 5) and a 6.037 client both received a first server frame whose first body byte was `04`.
+A client must therefore read the type byte and decipher the first frame like any other.
 The client side comes from static reads of the 2.22 and 2.31 clients and the Delphi
 RemoteControl, and lab captures of real 2.22 sessions, reported in squirelworks'
 client-analysis notes (`protocol/codec-and-framing.md`, `tools/remotecontrol.md`). This is
 not verified against the reference client.
+
+### Client login checks in `Player::sendLogin`
+
+For a client type (`isClient()`: CLIENT, CLIENT2, CLIENT3, WEB), `Player::sendLogin`
+(`Player.cpp:675-754`) refuses in this order, each with a `PLO_DISCMESSAGE`:
+
+1. IP ban, then account ban (`:682-695`; both are skipped for an account with
+   `PLPERM_MODIFYSTAFFACCOUNT`).
+2. `onlystaff` set and the account is not staff: "This server is currently restricted to staff
+   only." (`:713-718`).
+3. **Admin-IP gate.** The account's IP range (`adminIpRange`) is not empty, its first entry is
+   not `0.0.0.0`, and the peer address matches no entry: "Your IP doesn't match one of the
+   allowed IPs for this account." (`:721-726`). Each entry is a pattern (`*` and `?` wildcards,
+   `string::match`, `StringUtils.h:1619-1622`) tested against the peer address
+   (`Player::isAdminIp`, `Player.cpp:848-857`). This gate holds for every
+   client type, not only RC and NC (those need `isStaff()` and `isAdminIp()` instead,
+   `:698-707`).
+4. Double login (`:730-754`). Another session matches when it has the same account name and
+   the same class (client, RC/RC2/NC group, or other) and is not this connection
+   (`:737-740`). If that session's last data is within 30 seconds, the new login is refused
+   with "Account is already in use."; if it has been idle longer, that session is disconnected
+   with "Someone else has logged into your account." and the new login proceeds
+   (`:742-751`).
+
+**The type the list server sees.** `SVO_VERIACC2` and `SVO_PLYRADD` carry the player's
+type as `(char)player->getType()` (`ServerList.cpp:469`, `:340`). That is the `PLTYPE_*` flag
+value, not the wire shift amount, cut to its low byte, so a WEB player's 256 goes out as 0.
 
 ## Per-Generation Wire Framing
 

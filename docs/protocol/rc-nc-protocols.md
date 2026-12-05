@@ -20,9 +20,9 @@ computes `m_type = (1 << readGChar())`:
 | Legacy game client | 0 | `PLTYPE_CLIENT` (1<<0) | GEN_2, or GEN_3 when the version token is unknown |
 | Game client 2.19–2.21, 3.0–3.01 | 4 | `PLTYPE_CLIENT2` (1<<4) | GEN_4 |
 | Game client 2.22 and later | 5 | `PLTYPE_CLIENT3` (1<<5) | GEN_5 |
-| Web client | 8 | `PLTYPE_WEB` (1<<8) | GEN_1 (`PlayerClient.cpp:313-316`) |
+| Web client | 8 | `PLTYPE_WEB` (1<<8) | GEN_1 (`PlayerClient.cpp:313-316`); a normal game client, see [the web client type](versions-encryption.md#the-web-client-type-8) |
 | Legacy RC | 1 | `PLTYPE_RC` (1<<1) | **GEN_2** |
-| NPC-server | 2 | `PLTYPE_NPCSERVER` (1<<2) | internal connection to the server's own NPC-server (`PlayerLogin.cpp:96-97`) |
+| NPC-server | 2 | `PLTYPE_NPCSERVER` (1<<2) | no cipher is chosen: a remote login with this type is disconnected with no reply, see [the NPC-server type](versions-encryption.md#the-npc-server-type-2) |
 | NC | 3 | `PLTYPE_NC` (1<<3) | **GEN_2** |
 | RC2 (modern) | 6 | `PLTYPE_RC2` (1<<6) | GEN_5 |
 
