@@ -470,6 +470,14 @@ Our own, not the reference's:
   and shares one work budget (250 units a step by default) and the one instance total over all
   replicators, so a block of 129 by 129 cells, or ground that never answers, cannot stall a
   frame. The one-call `place` stops at 200000 work units.
+- **`displace_far`** (off by default; **our policy at the cap, not protocol and not the reference
+  client's**). At the cap the port simply stops (a cell that would pass 20000 is cut) and the notes
+  record nothing; by default we keep the first cells that fit and make later ones wait. With
+  `displace_far` on, each placer of a `CoverSet` gets an equal share of the cap (at least one cell's
+  worth), sheds its farthest cells when over it, and a nearer cell displaces only that placer's own
+  strictly farther cells, farthest first, and only when that frees enough room (all or nothing).
+  Placers never touch each other's cells, and an unused share stays unused. The far-cell heap is built
+  a piece per step, so any budget finishes it, and the last ring at the cap can be ragged.
 - **Lazy R250.** The generator derives only the table words a cell draws. Its streams are the
   eager seeding's, draw for draw (tested over ten thousand seeds); a cell that draws many numbers
   completes the table and is charged for it.
@@ -522,16 +530,28 @@ what the derive of before grass made, byte for byte (ours-test,
 
 ### Our client
 
-(ours-test, `pyReborn/pyreborn3d/cover.py`, `pyReborn/pyreborn3d/render/grass.py`.) Only the grass
-classes are drawn. A shape replicator is held and counted, never drawn: the renderer has no
-instanced shape draw. Each piece is two crossed upright alpha-cut cards of 0.6 m times the piece's
+(ours-test, `pyReborn/pyreborn3d/cover.py`, `pyReborn/pyreborn3d/render/grass.py`.) Each grass piece is two crossed upright alpha-cut cards of 0.6 m times the piece's
 x and y scale, lit and fogged like the terrain, and shrunk to nothing between 60 % and 100 % of the
 replicator's radius, so the cover has no hard edge. The upright crossed shape, the 0.05 m the cards
 sink into the ground and the fade are our choices; the 0.6 m side is the port's measured value
-(an overhead ruler, as the port's header says). Limits, because the server is untrusted: 32 replicators, 8 distinct
-textures over all of them, 8 names read from one ghost. A ghost whose textures are not loaded is
+(an overhead ruler, as the port's header says). Grass is stored one row per piece (no padding rows). Limits, because the server is untrusted: 32
+replicators, 8 distinct textures over all of them, 8 names read from one grass ghost. A ghost whose textures are not loaded is
 not stepped. New terrain restarts the cover, once chunks have been quiet for 0.25 s (at most 2 s
 of waiting), so a stream of chunks does not wipe it over and over.
+
+**Shape replicators are drawn too** (ours-test, `pyReborn/pyreborn3d/cover.py` and
+`pyReborn/pyreborn3d/render/renderer.py`). They are placed in a set of their own (so they never take
+the grass's share of the 20000), with `displace_far` on: at most 4096 copies held over all ghosts, the
+cells nearest the control object kept, an equal share per ghost. Per frame the renderer draws the
+nearest 512 copies within 1000 m horizontally of the eye, through the ordinary shape path, sharing the
+frame's draw and time budget with scene objects. A copy's matrix is composed as translation · rot z ·
+rot y · rot x · scale (following the port; a copy's scale on any axis is clamped to 64). At most 32 names are read
+from a shape ghost's list, and at most 8 distinct shape names are admitted over all ghosts (first
+come); those shapes stay out of the shape cache's eviction. Grass and shapes share the one placement
+budget per step: when both are busy, grass steps first and shapes keep a reserve of a quarter of the
+budget (at least one full cell's worth); a kind with nothing to do steps first on that reserve and
+the other gets the rest. Known limits: no server of ours sends shape replicators, so this is covered
+by unit tests and one offscreen render test only, never seen against a server or a real client.
 
 **`--grass-layout natural|reference`** (default `natural`):
 
