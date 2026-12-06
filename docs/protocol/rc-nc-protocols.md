@@ -20,7 +20,7 @@ computes `m_type = (1 << readGChar())`:
 | Legacy game client | 0 | `PLTYPE_CLIENT` (1<<0) | GEN_2, or GEN_3 when the version token is unknown |
 | Game client 2.19–2.21, 3.0–3.01 | 4 | `PLTYPE_CLIENT2` (1<<4) | GEN_4 |
 | Game client 2.22 and later | 5 | `PLTYPE_CLIENT3` (1<<5) | GEN_5 |
-| Web client | 8 | `PLTYPE_WEB` (1<<8) | GEN_1 (`PlayerClient.cpp:313-316`); a normal game client, see [the web client type](versions-encryption.md#the-web-client-type-8) |
+| Web client | 8 | `PLTYPE_WEB` (1<<8) | GEN_1 (`PlayerClient.cpp:315-318`); a normal game client, see [the web client type](versions-encryption.md#the-web-client-type-8) |
 | Legacy RC | 1 | `PLTYPE_RC` (1<<1) | **GEN_2** |
 | NPC-server | 2 | `PLTYPE_NPCSERVER` (1<<2) | no cipher is chosen: a remote login with this type is disconnected with no reply, see [the NPC-server type](versions-encryption.md#the-npc-server-type-2) |
 | NC | 3 | `PLTYPE_NC` (1<<3) | **GEN_2** |
@@ -47,7 +47,7 @@ An unknown login type has two halves, one in each layer:
    sent back (`PlayerLogin.cpp:81-102`, `PlayerLogin.cpp:70-77`).
 2. **The per-class generation switch picks a cipher from the byte.** Each handler has a
    `default:` arm: `PlayerRC.cpp:152-154` (shared with `PLTYPE_RC2`, GEN_5),
-   `PlayerNC.cpp:113-114` (shared with `PLTYPE_NC`, GEN_2) and `PlayerClient.cpp:309-312`
+   `PlayerNC.cpp:113-114` (shared with `PLTYPE_NC`, GEN_2) and `PlayerClient.cpp:311-314`
    (shared with `PLTYPE_CLIENT3`, GEN_5). Dispatch has already filtered the byte
    by then, so the only value that reaches each `default:` is the case it shares. An unknown byte never gets
    a default cipher in practice.
@@ -247,18 +247,18 @@ own bit changed. A client that waits for it at login waits forever.
 `PLO_ADDPLAYER (55)` gives an RC its roster entry for a game player: `gshort(id)`,
 `gchar(len) + account`, then `gchar(20)` + level string, `gchar(53)` + status byte,
 `gchar(0)` + nickname, `gchar(82)` + community name. The layout is the same for every RC
-version (`Player.cpp:801`, `:836-841`, `PlayerClient.cpp:1402-1406`). The level is `getLevelName()`: the gmap
+version (`Player.cpp:801`, `:836-841`, `PlayerClient.cpp:1404-1408`). The level is `getLevelName()`: the gmap
 name for a player on a gmap, and the saved account level before the player enters a level
-(`PlayerClient.cpp:1167-1174`). The status defaults to 0 and the community name to the account
+(`PlayerClient.cpp:1169-1176`). The status defaults to 0 and the community name to the account
 name (`FlatFileAccountLoader.cpp:577-578`).
 
 The server sends it again, not only once:
 
 - at stage 4 of a game player's login, to every non-client, non-NC player
-  (`exchangeMyPropsWithOthers`, `PlayerClient.cpp:625`, `Player.cpp:797-844`), with the level the
+  (`exchangeMyPropsWithOthers`, `PlayerClient.cpp:627`, `Player.cpp:797-844`), with the level the
   player saved, before the first warp;
 - at the end of **every** `enterLevel`, to every RC and NC (`PLTYPE_ANYCONTROL`,
-  `PlayerClient.cpp:1401-1407`). This is how an RC learns the current level. A segment hop inside
+  `PlayerClient.cpp:1403-1409`). This is how an RC learns the current level. A segment hop inside
   a gmap is not a level entry and sends nothing;
 - at RC login, one entry for each other online player except NC connections, RCs included,
   in player-list order, after the staff guilds, `PLO_STATUSLIST` and the upload limit
@@ -291,10 +291,10 @@ WARPTOPLAYER `:798`, SETRIGHTS (view another account's rights, and set) `:822`, 
 SETCOMMENTS `:987`. Other gates: MODIFYSTAFFACCOUNT also guards the protected-file checks
 (`PlayerRCPackets.cpp:1282`, `:1339`) and the `/restartserver`, `/reloadserver` and
 `/updateserverhq` RC chat commands (`server/src/Server.cpp:2107-2123`); UPDATELEVEL guards the
-`update level` chat command (`PlayerClient.cpp:1025`) and `/updatelevel` and `/updatelevelall`
+`update level` chat command (`PlayerClient.cpp:1027`) and `/updatelevel` and `/updatelevelall`
 (`Server.cpp:2079`, `:2093`); SETRIGHTS also gates changing another player's gralats when
 `normalAdminsCanChangeGralats` is off (`server/src/player/PlayerProps.cpp:1181`). WARPTO and SUMMON gate the in-game chat commands instead
-(`server/src/player/PlayerClient.cpp:973`, `:992`). NPCCONTROL gates the NPC-server address only.
+(`server/src/player/PlayerClient.cpp:975`, `:994`). NPCCONTROL gates the NPC-server address only.
 
 Rights-set rules (`PLI_RC_PLAYERRIGHTSSET`, `PlayerRCPackets.cpp:876-895`): an RC without
 MODIFYSTAFFACCOUNT cannot grant bits 0-19 that it lacks itself, and nobody can strip their own

@@ -141,14 +141,14 @@ the client-to-server direction. An incorrect order prevents communication.
 ## ENCRYPT_GEN_2: The NC / Listserver Format
 
 GEN_2 is the **live** encryption for several connection types: **NC (NPC Control)** clients,
-legacy `PLTYPE_CLIENT` (1.x) game clients (`server/src/player/PlayerClient.cpp:303-305`),
+legacy `PLTYPE_CLIENT` (1.x) game clients (`server/src/player/PlayerClient.cpp:305-307`),
 legacy `PLTYPE_RC` (`server/src/player/PlayerRC.cpp:148-151`), and the **listserver**
 bootstrap. The list server starts every connection in GEN_2 and switches both directions to
 GEN_5 after the first initialization packet
 (`graal-serverlist/server/src/PlayerConnection.cpp:42-43,305-306,321-322`). GEN_1 is also
-still reachable: `PLTYPE_WEB` clients get it (`PlayerClient.cpp:313-316`), and the game
+still reachable: `PLTYPE_WEB` clients get it (`PlayerClient.cpp:315-318`), and the game
 server's own `REGISTERV3` to the list server goes out as GEN_1, then GEN_2
-(`server/src/ServerList.cpp:264-266`). If you implement an NC client, you implement GEN_2.
+(`server/src/ServerList.cpp:386-388`). If you implement an NC client, you implement GEN_2.
 
 GEN_2 is the simplest format:
 
@@ -166,7 +166,7 @@ GEN_2 is the simplest format:
   the key byte only when `gen > ENCRYPT_GEN_3` (`server/src/player/PlayerNC.cpp:120`,
   `server/src/player/PlayerRC.cpp:159`). Since GEN_2 < GEN_3, GEN_2 NC and RC logins do
   **not** send it. The game-client path uses a different rule: it reads the key whenever the
-  version token is still unknown (`PlayerClient.cpp:334-342`). See
+  version token is still unknown (`PlayerClient.cpp:336-344`). See
   [Login Packet Layout](versions-encryption.md#login-packet-layout).
 - The decompressed bundle is the usual `[id+32][body]\n` packet stream.
 
@@ -394,7 +394,7 @@ the server, not in gs2lib's cipher:
 
 - **Versions.** `PlayerClient::handleLogin` clears the flag when the login resolves to
   GEN_5 and the version id lies in `CLVER_4_0211` to `CLVER_5_12`, inclusive
-  (`server/src/player/PlayerClient.cpp:348-350`). That is the tokens `G3D28095` (4.0211),
+  (`server/src/player/PlayerClient.cpp:350-352`). That is the tokens `G3D28095` (4.0211),
   `G3D09125` (4.034), `G3D17026` (4.042), `G3D26076` (4.110), `G3D20126` (4.208),
   `G3D22067` (5.07) and `G3D14097` (5.12) (gs2lib `IUtil.cpp:113-120`, `IUtil.h:212-219`). A 5.31x, 3.x, 6.x or 2.x token is outside it, and
   a token that resolves to `CLVER_UNKNOWN` is outside it too.

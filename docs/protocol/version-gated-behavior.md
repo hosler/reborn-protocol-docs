@@ -47,8 +47,8 @@ never receive it) do not process it if it somehow arrived.
 
 ## Projectiles: PLO_SHOOT vs PLO_SHOOT2
 
-The player-shot form is built in the inbound handlers `server/src/player/packets/PlayerClientPackets.cpp:1374-1379`
-(`msgPLI_SHOOT`) and `:1423-1428` (`msgPLI_SHOOT2`), at origin/beta4:
+The player-shot form is built in the inbound handlers `server/src/player/packets/PlayerClientPackets.cpp:1384-1389`
+(`msgPLI_SHOOT`) and `:1433-1438` (`msgPLI_SHOOT2`), at origin/beta4:
 
 ```cpp
 const CString oldPacketBuf = CString() >> (char)PLO_SHOOT  >> (short)m_id << newPacket.constructShootV1();
@@ -166,7 +166,7 @@ for (const auto& change : boardChanges)
 
 `Level::sendBoardChangesToPlayer` (`Level.cpp:1395-1398`) just forwards to the current
 sub-level unconditionally. This replay runs for **both gmap and non-gmap levels**, invoked
-from `PlayerClient::sendDynamicLevelData` (`server/src/player/PlayerClient.cpp:1579-1584`), where the
+from `PlayerClient::sendDynamicLevelData` (`server/src/player/PlayerClient.cpp:1581-1586`), where the
 `isGmap()` check gates only the *following* horse/baddy sends, not the board-change replay
 itself.
 
@@ -258,7 +258,7 @@ verified against the reference.
   5.00r7 client sent 47 on the `Login` server and 23 on the next server after the warp.
   A server that wants to serve the update package must answer 47 for a `.gupd` name by
   sending the file. beta4 skips the checksum comparison for `.gupd`
-  (`PlayerClientPackets.cpp:1508-1510`), so it never sends `PLO_FILEUPTODATE` for it.
+  (`PlayerClientPackets.cpp:1518-1520`), so it never sends `PLO_FILEUPTODATE` for it.
 - Then `PLI_UPDATEFILE (34)` for cached images and animations, for example `idle.gani`,
   `sprites.png`, `body.png`, `head0.png` and `shield1.png`.
 - Then `PLI_WANTFILE (23)` for the fonts (`arial.ttf`, `arialbd.ttf`) and for
@@ -343,7 +343,7 @@ property layouts belong in [Packet Structures](packet-structures.md).
 
 ## Login-Time Gates in `sendLogin`
 
-`PlayerClient::sendLogin()`, `server/src/player/PlayerClient.cpp:450-552`.
+`PlayerClient::sendLogin()`, `server/src/player/PlayerClient.cpp:452-554`.
 
 **(a) Proactive bigmap push** for `CLVER_2_31` or `CLVER_1_411` (`:485-492`):
 ```cpp
@@ -395,7 +395,7 @@ reference). For the packed 6.03r7 exe they report two behaviours that bear on th
   window, on every run and on any port. Without 182 it played normally. Earlier runs of a
   dumped copy of the same exe under Wine did not crash, so only real Windows shows it. This is
   the behaviour the reference's commented-out block above guards against
-  (`server/src/player/PlayerClient.cpp:545-549` at origin/beta4, "This causes windows v6 clients
+  (`server/src/player/PlayerClient.cpp:547-551` at origin/beta4, "This causes windows v6 clients
   to crash"). The comment there names `CLVER_6_015` as the bound; the notes tested 6.03r7 only.
   A server must not send 182 to a 6.x Windows client.
 - **A "Connecting to <server>..." box stays over the level until both `PLO_ONLINEMODE (168)` and
@@ -403,9 +403,9 @@ reference). For the packed 6.03r7 exe they report two behaviours that bear on th
   as the level is in. On the login-server port the text reads "Connecting to the login server...".
   The reference sends 168 at the end of its login work (`Player.cpp:775` at origin/beta4), but
   sends 190 only when the server is connected to the list server
-  (`PlayerClient.cpp:494-496` at origin/beta4, `getServerList().getConnected()`). Taken
+  (`PlayerClient.cpp:496-498` at origin/beta4, `getServerList().getConnected()`). Taken
   together, a reference server that is not connected to a list server would, by the notes,
-  leave a 6.03r7 client on the box until the link comes up (`ServerList.cpp:358-370` then sends
+  leave a 6.03r7 client on the box until the link comes up (`ServerList.cpp:480-492` then sends
   190 to the logged-in players). That consequence is an inference from the two sources, not
   something either run observed.
 
@@ -418,9 +418,9 @@ observations against a non-reference server.
 ### Login order for the player-list status
 
 A game client of version 2.1 or later receives, in this order and before its own login props,
-`PLO_STAFFGUILDS`, then `PLO_STATUSLIST` (`PlayerClient.cpp:534-544`). Its own `PLO_PLAYERPROPS`
-follow in stage 1 (`:554-557`), and the exchange with the other players follows in stage 4
-(`:625`, `Player.cpp:797-844`). A client below 2.1 never gets `PLO_STATUSLIST`. Player prop 53
+`PLO_STAFFGUILDS`, then `PLO_STATUSLIST` (`PlayerClient.cpp:536-546`). Its own `PLO_PLAYERPROPS`
+follow in stage 1 (`:556-559`), and the exchange with the other players follows in stage 4
+(`:627`, `Player.cpp:797-844`). A client below 2.1 never gets `PLO_STATUSLIST`. Player prop 53
 is not in the client's own login props. The props of the other players that stage 4 sends do
 carry it (`PlayerProps.h:144`, `:163`).
 
@@ -430,7 +430,7 @@ exchange. There is no version gate (`PlayerRC.cpp:257-274`). See
 
 ## GS2 Bytecode Delivery Rule
 
-`server/src/object/Weapon.cpp:165-216`, split across two functions, plus the class equivalent
+`server/src/object/Weapon.cpp:173-224`, split across two functions, plus the class equivalent
 in `server/src/scripting/ScriptClass.cpp:72-98`. The rule changed upstream in commit
 410102ec: the old single "bytecode empty or not" test is gone, and the branches now depend on
 the client version as well as the server generation. Two later changes touch it: the
@@ -487,7 +487,7 @@ else if (m_server->Generation == ServerGeneration::MODERN)
 
 **`sendByteCodeToPlayer()`** (`:204-216`) is a **separate function**. Besides the `:199` call
 above, its caller is the `PLI_UPDATEWEAPON` handler
-(`server/src/player/packets/PlayerClientPackets.cpp:1566-1574`), so a 4.042 to 5.07 client has
+(`server/src/player/packets/PlayerClientPackets.cpp:1576-1584`), so a 4.042 to 5.07 client has
 to ask for the payload after the announcement. It sends the compiled payload in a raw packet,
 again by client version:
 
@@ -530,19 +530,19 @@ table. Full byte layouts live in
 |---|---|---|---|
 | `PLO_NPCBYTECODE` | 131 | Server → Client | `[GINT3 npc_id][bytecode]`, streamed inside `PLO_RAWDATA`, sent right after `PLO_NPCPROPS` only when the server `Generation == MODERN` and the NPC has client bytecode, with no client-version test (`server/src/level/Level.cpp:1492-1497`; changed by upstream commit 410102ec) |
 | `PLO_GANIBYTECODE` | 134 | Server → Client | `[GCHAR name_len][gani_name][bytecode]`, name has no `.gani` suffix (`server/src/animation/GameAni.cpp:161-175` `GameAni::sendByteCodeToPlayer`), wrapped in `PLO_RAWDATA`. gs2lib named it `PLO_GANISCRIPT` before the 2026-11 enum update. |
-| `PLO_HEADEREDBYTECODE` | 140 | Server → Client | `[GSHORT header_len][header CSV][bytecode]`, sent raw, for weapons (`Weapon.cpp:204-216` `sendByteCodeToPlayer`) and for classes (`ScriptClass.cpp:86-98`), clients `>= CLVER_5_07` only; also a header-only form for an unknown class (`PlayerClientPackets.cpp:1598-1608`). Named `PLO_WEAPONBYTECODE2` before the 2026-11 enum update. |
-| `PLO_LOADGANI` | 195 | Server → Client | `[GCHAR name_len][gani_name][stringlist]`, stringlist e.g. `"SETBACKTO idle"` (`PlayerClientPackets.cpp:1562`); for a default or unknown gani the packet is sent with the name only, no stringlist (`:1541-1554`) |
-| `PLO_LOADSCRIPT` | 197 | Server → Client | The header CSV only, no bytecode, as the weapon announcement (`Weapon.cpp:195-196`) and as the class announcement (`ScriptClass.cpp:80-81`); see the packet-structures entry |
+| `PLO_HEADEREDBYTECODE` | 140 | Server → Client | `[GSHORT header_len][header CSV][bytecode]`, sent raw, for weapons (`Weapon.cpp:212-224` `sendByteCodeToPlayer`) and for classes (`ScriptClass.cpp:86-98`), clients `>= CLVER_5_07` only; also a header-only form for an unknown class (`PlayerClientPackets.cpp:1608-1618`). Named `PLO_WEAPONBYTECODE2` before the 2026-11 enum update. |
+| `PLO_LOADGANI` | 195 | Server → Client | `[GCHAR name_len][gani_name][stringlist]`, stringlist e.g. `"SETBACKTO idle"` (`PlayerClientPackets.cpp:1572`); for a default or unknown gani the packet is sent with the name only, no stringlist (`:1551-1564`) |
+| `PLO_LOADSCRIPT` | 197 | Server → Client | The header CSV only, no bytecode, as the weapon announcement (`Weapon.cpp:203-204`) and as the class announcement (`ScriptClass.cpp:80-81`); see the packet-structures entry |
 
 Three more packets exist for clients below 5.07 (ids from the pinned gs2lib `IEnums.h`):
-`PLO_WEAPONBYTECODE (132)` = `[GCHAR name_len][weapon name][bytecode]` (`Weapon.cpp:214`),
+`PLO_WEAPONBYTECODE (132)` = `[GCHAR name_len][weapon name][bytecode]` (`Weapon.cpp:222`),
 `PLO_CLASSBYTECODE (133)` = `[GCHAR name_len][class name][bytecode]` (`ScriptClass.cpp:96`,
-`PlayerClientPackets.cpp:1612`), and `PLO_WEAPONHASH (193)` = `[GINT5 checksum][weapon name]`
-(`Weapon.cpp:198`), which prompts the client to send `PLI_UPDATEWEAPON` if its copy differs.
+`PlayerClientPackets.cpp:1622`), and `PLO_WEAPONHASH (193)` = `[GINT5 checksum][weapon name]`
+(`Weapon.cpp:206`), which prompts the client to send `PLI_UPDATEWEAPON` if its copy differs.
 
 The client-side **request** packets: `PLI_UPDATEWEAPON (158)` = `{weapon_name}` (raw, to
 end). `PLI_UPDATEGANI (157)` = `{GINT5 crc32}{gani_name}`. `PLI_UPDATECLASS (161)` =
-`{GINT5 crc32}{class_name}`. Handlers are at `PlayerClientPackets.cpp:1533-1617`
+`{GINT5 crc32}{class_name}`. Handlers are at `PlayerClientPackets.cpp:1543-1627`
 (`msgPLI_UPDATEGANI/UPDATEWEAPON/UPDATECLASS`). The reply rules, by request:
 
 - `UPDATEGANI` lower-cases the name and adds `.gani` (`:1537-1538`). A default gani

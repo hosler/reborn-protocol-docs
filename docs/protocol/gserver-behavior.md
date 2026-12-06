@@ -42,14 +42,14 @@ HandlePacketResult PlayerClient::msgPLI_LEVELWARP(CString& pPacket)
 
 ### PLO_LEVELNAME (6)
 ```cpp
-// Server sends the (sub-)level name first (PlayerClient.cpp:1507)
+// Server sends the (sub-)level name first (PlayerClient.cpp:1509)
 sendPacket(CString() >> (char)PLO_LEVELNAME << staticLevelData->levelName);
 // ... and after the level data, for a gmap segment only, the name the player is "in"
-// (PlayerClient.cpp:1568-1572), followed by an empty PLO_LEVELBOARD
+// (PlayerClient.cpp:1570-1574), followed by an empty PLO_LEVELBOARD
 sendPacket(CString() >> (char)PLO_LEVELNAME << getLevelName());
 ```
 On a GMAP the first packet carries the segment name and the last one carries the GMAP name
-(`getLevelName()` returns the `Level`'s `levelName`, which is the gmap name, `PlayerClient.cpp:1167-1174`).
+(`getLevelName()` returns the `Level`'s `levelName`, which is the gmap name, `PlayerClient.cpp:1169-1176`).
 The original-protocol path sends the segment name only the first time
 (`PlayerClientOriginal.cpp:157-161`).
 **Format**: `[STRING: level_name]`
@@ -224,7 +224,7 @@ optimistically when it sends the edit.** It will never receive its own `PLI_BOAR
 Current server code sends only an empty `PLO_LEVELBOARD`. This acknowledgment tells the
 client that it can stop waiting for board data. The packet does not contain an inline tile
 payload. From
-`PlayerClient.cpp:1540-1543` (mirrored at `PlayerClientOriginal.cpp:144`, `:175`):
+`PlayerClient.cpp:1542-1545` (mirrored at `PlayerClientOriginal.cpp:144`, `:175`):
 
 ```cpp
 // The client will get stuck on "Loading" until it gets board data.
@@ -267,7 +267,7 @@ when the output encryption generation is 5 or lower (gs2lib `CFileQueue.cpp:97-9
 
 The empty `PLO_LEVELBOARD` is not sent only for the `!sentBoard` case. The modern path also
 sends one up front when the player has not finished loading (`!m_loaded`,
-`PlayerClient.cpp:1512-1513`), as a client workaround. The original-protocol path sends one
+`PlayerClient.cpp:1514-1515`), as a client workaround. The original-protocol path sends one
 when the player has already seen the level or the client's cache is current
 (`PlayerClientOriginal.cpp:139-145`, `:172-176`).
 
@@ -340,7 +340,7 @@ see [Server-Side Behavior](serverside-behavior.md)). Two that surprise client im
   `msgPLI_NPCPROPS` and `msgPLI_NPCDEL` immediately return without applying the
   request when `hasNPCServer()` is true
   (`server/src/player/packets/PlayerClientPackets.cpp:196-200` and
-  `:790-794`). `msgPLI_PUTNPC` refuses the same way (`:761-765`). A client must treat server-owned NPC state as authoritative.
+  `:800-804`). `msgPLI_PUTNPC` refuses the same way (`:771-775`). A client must treat server-owned NPC state as authoritative.
 
 - **The handler does not relay `PLI_BOMBADD` between clients.** Without an NPC server the
   handler relays `PLO_BOMBADD` to the rest of the level part. With one, the handler hands
@@ -352,12 +352,12 @@ see [Server-Side Behavior](serverside-behavior.md)). Two that surprise client im
   that expects bomb relay on a `serverside = true` server.
 - **Clients cannot set `server.*` flags.** `msgPLI_FLAGSET`/`msgPLI_FLAGDEL` route
   `server.`-prefixed names to the server flag list **only** `if (!m_server->hasNPCServer())`
-  (`PlayerClientPackets.cpp:666-676` and `:709-718`). With an NPC server, a client's
+  (`PlayerClientPackets.cpp:676-686` and `:719-728`). With an NPC server, a client's
   `server.foo=bar` falls through, and the server stores it as an ordinary *player* flag
   instead, silently, with no error.
 - **`serverr.*` and `clientr.*` are read-only only when an NPC server is running.**
   `msgPLI_FLAGSET` wraps both rejections in `if (m_server->hasNPCServer())`
-  (`PlayerClientPackets.cpp:660-664`). On a `serverside = false` deployment the
+  (`PlayerClientPackets.cpp:670-674`). On a `serverside = false` deployment the
   block is skipped, the later `server.` test does not match the extra `r`, and
   the name falls through to the generic `setFlag(..., SetBy::CLIENT)`. A client
   can therefore set a `clientr.*` or `serverr.*` flag that a script trusts as
@@ -375,7 +375,7 @@ accounts for guests (upstream `20b917a9`, with `ecebdde2` for the list-server si
 | `allowguestaccountconversion` | `true` | When true, a `pc_<id>.txt` account whose name is no longer `pc:*` (the player registered a real name) is saved under the real name and the `pc_<id>.txt` file is renamed to `<name>.txt` (`:607-614`). |
 
 Both are cached settings (`server/include/Server.h:180-181`) and are written in the stock
-`bin/servers/default/config/serveroptions.txt:358-362`.
+`bin/servers/default/config/serveroptions.txt:359-363`.
 
 **Loading.** If `<name>.txt` does not exist and the player's login carried a device ID, the
 loader falls back to `pc_<id>.txt` (`FlatFileAccountLoader.cpp:112-119`). Only then does it
@@ -383,9 +383,9 @@ take `(defaultaccount).txt`.
 
 **List-server side.** `ServerList::msgSVI_VERIACC2` keeps the local account name when the
 answer says `guest` and the player has a device ID, and otherwise overwrites it with the
-list server's name (`ServerList.cpp:780`). The community name is `guest` for a `guest` or
-`pc:*` account and the account name for everything else (`:783-786`). The assignment of a
-device ID (`SVI_ASSIGNPCID`) sets the player's account name to `pc:<id>` (`:1106-1119`). The
+list server's name (`ServerList.cpp:825`). The community name is `guest` for a `guest` or
+`pc:*` account and the account name for everything else (`:828-831`). The assignment of a
+device ID (`SVI_ASSIGNPCID`) sets the player's account name to `pc:<id>` (`:1151-1164`). The
 upstream commit message says the change works around list servers that answer in a
 problematic way; the name rule above is the code that does it.
 
@@ -446,11 +446,11 @@ documentation set come from that path.
   (`pygserver/pygserver/gs1/host.py:631-643`).
 - **`PLI_TOALL` cuts chat at its own length's decimal digits.** `msgPLI_TOALL` passes
   the length byte to the delimiter overload, `readString(readGUChar())`
-  (`server/src/player/Player.cpp:1821`). Reproduced live: a four-character `xx4y` arrives
+  (`server/src/player/Player.cpp:1823`). Reproduced live: a four-character `xx4y` arrives
   as `xx`. See [the packet's delimiter explanation](packet-structures.md#pli_toall-6---chat-message)
   and [String Types](strings.md#quick-reference-by-packet).
 - **Client trigger actions miss outside the first gmap cell.** The global point is tested
-  against an NPC box wrapped to local pixels (`server/src/player/packets/PlayerClientPackets.cpp:1071-1073`,
+  against an NPC box wrapped to local pixels (`server/src/player/packets/PlayerClientPackets.cpp:1081-1083`,
   `server/include/npcserver/NPCServer.h:260`, `server/include/utilities/Extents.h:1115-1118`).
   Read from source only, not reproduced live. See [GMAP](gmap.md#position-frames-sent-by-the-client)
   for the mismatch and pygserver's behavior.

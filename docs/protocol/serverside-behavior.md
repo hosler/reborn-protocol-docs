@@ -20,7 +20,7 @@ no `serverside` key loads the NPC server. The `SettingCache` default is `false`
 `bin/servers/default/config/serveroptions.txt:308` sets `serverside = false`
 (upstream `origin/beta4`). The shipped file therefore starts without an NPC server and
 sends links and signs to the client because there is no NPC server
-(`server/src/player/PlayerClient.cpp:1551-1556`). Setting `true` loads the NPC server,
+(`server/src/player/PlayerClient.cpp:1553-1558`). Setting `true` loads the NPC server,
 which changes whether the server sends links and signs clientside.
 `funtimes/config/serveroptions.txt:182` sets `serverside = false`, so that world has no NPC
 server and sends links and signs too. See the source reference below.
@@ -33,7 +33,7 @@ server and sends links and signs too. See the source reference below.
 - Server does NOT send PLO_LEVELLINK packets to clients, **unless** `clientsidelinks = true`,
   or the level is a segment of a bigmap (links are always sent there)
 - Server does NOT send sign data to clients, **unless** `clientsidesigns = true`
-- The modern path (`PlayerClient.cpp:1546-1556`) applies this gate. The original-generation
+- The modern path (`PlayerClient.cpp:1548-1558`) applies this gate. The original-generation
   path sends links and signs without the NPC-server conditions (`PlayerClientOriginal.cpp:164`,
   `:167`), but still only in the branch that sends the board: not when the level was already
   entered this session or the client's cache is current (`PlayerClientOriginal.cpp:139-145`,
@@ -45,7 +45,7 @@ server and sends links and signs too. See the source reference below.
 - Client must detect when player touches a level link
 - Client must send PLI_LEVELWARP to request the warp
 - `PLI_LEVELWARP` has no permission check. `warptoforall` is read only by the `warpto` chat
-  command (`server/src/player/PlayerClient.cpp:937-973`) and has nothing to do with level links.
+  command (`server/src/player/PlayerClient.cpp:939-975`) and has nothing to do with level links.
   If a warp fails, the server re-warps the player to the current level and then to the
   `unstickmelevel` location (`PlayerClientPackets.cpp:99-111`)
 
@@ -57,7 +57,7 @@ If `serverside = false`, clients must do these tasks:
    - One PLO_LEVELLINK packet per link (`server/src/level/Level.cpp:156-168`). They follow
      the board, layers and heights, and are sent only when the server sends the level's board
      data (first entry, or a cache miss), inside the same branch as the board
-     (`PlayerClient.cpp:1518-1557`)
+     (`PlayerClient.cpp:1520-1559`)
    - Format: "destlevel x y width height destx desty" (space-separated,
      `LevelLink.cpp:71-74`). The destination level name can contain spaces, so a parser takes
      the last six space-separated words as the numeric fields (`LevelLink.cpp:82-98`)
@@ -77,7 +77,7 @@ When you implement level links in GMAP mode:
 
 ## GServer Source Code References
 
-From `GServer-v2/server/src/player/PlayerClient.cpp:1548-1556`:
+From `GServer-v2/server/src/player/PlayerClient.cpp:1550-1558`:
 ```cpp
 // Send links (if applicable).
 // We need to always send map links for bigmaps due to overflow issues that easily occur while waiting for the warp.
@@ -97,7 +97,7 @@ if (!m_server->hasNPCServer() || m_server->cached.forceClientsideSigns.getValue(
 > `forceClientsideLinks/Signs` overrides and the bigmap case). Older docs quoted
 > a `getBool("serverside", false)` check that no longer exists in source.
 > The forced overrides are the settings `clientsidelinks` and `clientsidesigns`
-> (`bin/servers/default/config/serveroptions.txt:324-328`, both shipped as `false` at
+> (`bin/servers/default/config/serveroptions.txt:325-329`, both shipped as `false` at
 > upstream `origin/beta4`). Both also default to `false` when absent
 > (`server/include/Server.h:154-155`).
 
@@ -167,20 +167,20 @@ The 3x3 box is inclusive and clipped to `0..size-1` (`Level.cpp:3369-3374`). The
 in `sendPacketToNearby` exists for a bigmap level that is not a gmap (below).
 
 **Sent to the 3x3** (client packet, handler): `PLI_BOARDMODIFY` on a gmap as `PLO_BOARDMODIFY2`
-(`PlayerClientPackets.cpp:139`), `PLI_SHOWIMGPLAYER` (`:823`), `PLI_HITOBJECTS` (`:1063`),
-`PLI_SHOOT` and `PLI_SHOOT2` (`:1374-1379`, `:1423-1428` at origin/beta4), and the `gr.attr` trigger hack, which
-sets a player attribute prop (`:1258-1269`). NPC props, show-image and move packets also go
+(`PlayerClientPackets.cpp:139`), `PLI_SHOWIMGPLAYER` (`:833`), `PLI_HITOBJECTS` (`:1073`),
+`PLI_SHOOT` and `PLI_SHOOT2` (`:1384-1389`, `:1433-1438` at origin/beta4), and the `gr.attr` trigger hack, which
+sets a player attribute prop (`:1268-1279`). NPC props, show-image and move packets also go
 to the 3x3 around the NPC (`NPC.cpp:263`, `:302`, `:624`, `:628`, `:1740`), and so does the
 props packet of a new NPC (`Server.cpp:1606-1610`) and the carried-NPC props
-(`PlayerClient.cpp:1637`). The relay of `PLI_HITOBJECTS` carries player id 0 when the client
-names an NPC (`PlayerClientPackets.cpp:1043`).
+(`PlayerClient.cpp:1639`). The relay of `PLI_HITOBJECTS` carries player id 0 when the client
+names an NPC (`PlayerClientPackets.cpp:1053`).
 
 **Sent to one cell** (the sender's): `PLI_BOMBADD` (only when there is no NPC server),
 `PLI_BOMBDEL` (relayed regardless of NPC-server presence), `PLI_HORSEADD`, `PLI_HORSEDEL`,
 `PLI_ARROWADD`, `PLI_FIRESPY`, `PLI_THROWCARRIED`,
 `PLI_ITEMADD`, `PLI_ITEMDEL`, `PLI_BADDYPROPS`, `PLI_BADDYADD`, `PLI_EXPLOSION` and the
 `PLO_TRIGGERACTION` relay (`PlayerClientPackets.cpp:244`, `:255`, `:268`, `:286`, `:308`,
-`:329`, `:341`, `:386`, `:396`, `:522`, `:580`, `:863`, `:1325`). The audience is the cell
+`:329`, `:341`, `:386`, `:396`, `:532`, `:590`, `:873`, `:1335`). The audience is the cell
 the sender stands in when the packet arrives, not the cell where a thrown bomb lands.
 
 **Sent to everyone**: nickname, head image and player-list status
@@ -191,13 +191,13 @@ the sender stands in when the packet arrives, not the cell where a thrown bomb l
 **The player exchange** (`JOINLEAVELVL`) uses the sync box, not the 3x3: see
 [GMAP](gmap.md#range-on-entry-and-hop). The leave notice does not. It goes to the 3x3
 with `sendPacketToNearby` and the leaving player receives the matching notices from the sync
-box (`PlayerClient.cpp:1448-1456`). Before `enterLevel` calls `leaveLevel`, `warp` stores the
+box (`PlayerClient.cpp:1450-1458`). Before `enterLevel` calls `leaveLevel`, `warp` stores the
 destination's local pixels and sets the cell to the destination cell for a gmap destination,
-or (0,0) for a non-gmap destination (`PlayerClient.cpp:1277-1313`). On the old level, the leave
+or (0,0) for a non-gmap destination (`PlayerClient.cpp:1279-1315`). On the old level, the leave
 is therefore recorded and announced around the destination cell and position for a gmap
 destination, or cell (0,0) plus the destination's local position for a non-gmap destination
-(`PlayerClient.cpp:1421-1422`, `:1450-1452`). `leaveLevel` returns early when the old gmap has
-no sub-level at that cell, in which case no leave is recorded or announced (`:1416-1419`).
+(`PlayerClient.cpp:1423-1424`, `:1452-1454`). `leaveLevel` returns early when the old gmap has
+no sub-level at that cell, in which case no leave is recorded or announced (`:1418-1421`).
 This was read, not run.
 
 **A bigmap level that is not a gmap** is separate. Each level is its own `Level`, and
@@ -239,8 +239,8 @@ client-originated NPC mutation operations before parsing their payload:
 | Handler | Early-return source |
 |---------|---------------------|
 | `msgPLI_NPCPROPS` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:196-200` |
-| `msgPLI_PUTNPC` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:761-765` |
-| `msgPLI_NPCDEL` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:790-794` |
+| `msgPLI_PUTNPC` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:771-775` |
+| `msgPLI_NPCDEL` | `GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:800-804` |
 
 The packets return `Handled`, but no mutation occurs. Treating that return as
 authorization would let the client and NPC server disagree about ownership.

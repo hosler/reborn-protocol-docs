@@ -128,7 +128,7 @@ the display string by calling the matching id lookup (`getVersionID`, `getRCVers
 `getNCVersionID`) and indexing the client, RC or NC string array by the `PLTYPE_*` bitmask.
 An unknown identifier gives the string `"unknown"`; at the earlier pin `35056f8` the function
 scanned the arrays itself and returned `nullptr` for a miss (the server logs the string at
-login, `PlayerClient.cpp:378`).
+login, `PlayerClient.cpp:380`).
 
 ### Tokens from real clients: 2.05 and the tokens the table does not list
 
@@ -140,7 +140,7 @@ the pinned gs2lib `clientVersions[]` (`src/IUtil.cpp`) and the GServer-v2 beta4 
 
 | Token | Client build (observed) | Login type | Reference table | Effect on a stock server |
 |---|---|---|---|---|
-| `GNW03081` | 2.05 rev 2 (Windows) | 0 | Listed: `CLVER_2_052` (`IUtil.cpp:92`, display `"2.05r2"` at `:205`) | The first 8-byte read misses (the key sits before the token), so the server falls to GEN_3, rewinds and re-reads the token, which then resolves to `CLVER_2_052` (`PlayerClient.cpp:320-345`). That is below `CLVER_2_1`, so the pre-2.1 forms apply. No default generation range includes it, so the default `allowedversions.txt` rejects it |
+| `GNW03081` | 2.05 rev 2 (Windows) | 0 | Listed: `CLVER_2_052` (`IUtil.cpp:92`, display `"2.05r2"` at `:205`) | The first 8-byte read misses (the key sits before the token), so the server falls to GEN_3, rewinds and re-reads the token, which then resolves to `CLVER_2_052` (`PlayerClient.cpp:322-347`). That is below `CLVER_2_1`, so the pre-2.1 forms apply. No default generation range includes it, so the default `allowedversions.txt` rejects it |
 | `G3D15010` | 5.24r3, 5.24r4, 6.00 beta2 (Windows) | 5 | Not listed | Resolves to `CLVER_UNKNOWN`. Rejected by the default allowed-versions check (below) |
 | `G3D03048` | 6.00 beta1 (Windows) | 5 | Not listed | Same |
 | `G3D0108A` | 6.01r1 (Linux) | 5 | Not listed | Same |
@@ -155,21 +155,21 @@ It shows the token exists in the wild, not which build or platform sends it.
 
 **Rejection, not just "unknown".** An unlisted token gives `m_versionId = CLVER_UNKNOWN`
 (0) (`getVersionID`, `IUtil.cpp:290-300`; dispatched by `Player::getVersionIDByVersion`,
-`Player.cpp:1798-1807`). The server then checks the id against `allowedversions.txt`:
+`Player.cpp:1246-1255`). The server then checks the id against `allowedversions.txt`:
 a range entry passes only if `first <= id <= last`, a single entry only on an exact match
-(`PlayerClient.cpp:390-415`). The stock file's three generation ranges are `GNW13110`
+(`PlayerClient.cpp:392-417`). The stock file's three generation ranges are `GNW13110`
 (1.41r1), `GNW03014:GNW28015` (2.22-2.31) and `G3D14097:G3D0511C` (5.12-6.037)
 (`bin/servers/default/config/allowedversions.txt:3-5`), and none of them matches id 0. So a
 stock server logs `Client version not allowed` and sends `PLO_DISCMESSAGE` "Your client
-version is not allowed on this server." (`PlayerClient.cpp:416-421`). The login type still
-sets the generation first (type 5 gives GEN_5, `PlayerClient.cpp:309-312`), and the server
-logs these logins as `[New Client (2.22+)]` (`:370-372`). The `CLVER_*` gates only see
+version is not allowed on this server." (`PlayerClient.cpp:418-423`). The login type still
+sets the generation first (type 5 gives GEN_5, `PlayerClient.cpp:311-314`), and the server
+logs these logins as `[New Client (2.22+)]` (`:372-374`). The `CLVER_*` gates only see
 "unknown" on a server whose allowed list admits them.
 
 The allowed list is read per server generation: `[generation-range]` marks that form, and
 `loadAllowedVersions` takes the line named after the server's `generation` option
 (`Server.cpp:686-731`; the option defaults to `modern`,
-`bin/servers/default/config/serveroptions.txt:267`, and is applied at `Server.cpp:596-601`).
+`bin/servers/default/config/serveroptions.txt:268`, and is applied at `Server.cpp:596-601`).
 A token that does resolve is not exempt from the check. With the stock file a type-0 token
 from 2.0 to 2.18, or a type-4 token from 2.19 to 2.21, passes the parser and is then
 refused for lying outside the modern range, with the same message. An operator who wants
@@ -180,8 +180,8 @@ following are observations from the same notes, not verified against the referen
 client. The token is a constant in each build. The client does not compute it. Every
 build from 3.04 to 6.03 sends login type 5, a key byte, then its token. 2.17 still sends
 login type 0 and uses GEN_3, like 2.05. The server side agrees: type 5 reads the key byte,
-then the token (`PlayerClient.cpp:334-345`), and the server's own log labels put type 4 at
-"2.19 - 2.21, 3 - 3.01" and type 5 at "2.22+" (`:367-372`). The 3.x tokens reuse the 2.x
+then the token (`PlayerClient.cpp:336-347`), and the server's own log labels put type 4 at
+"2.19 - 2.21, 3 - 3.01" and type 5 at "2.22+" (`:369-374`). The 3.x tokens reuse the 2.x
 date stamps: 3.04 sends `G3D03014`, which the reference lists as `CLVER_3_041`
 (`IUtil.cpp:111`) and whose stamp matches 2.22's `GNW03014` (`:105`). 3.153 sends
 `G3D28015` (2.31's stamp, `GNW28015` at `:107`), which the reference does not list.
@@ -329,7 +329,7 @@ From `IEnums.h:344-360` (not `IUtil.h`, which has no `PLTYPE_*` symbols):
 
 The wire byte is **not** the flag value. It is the *shift amount*. Both
 `PlayerLogin::msgLoginPacket` (`server/src/player/PlayerLogin.cpp:81`) and
-`PlayerClient::handleLogin` (`server/src/player/PlayerClient.cpp:298`) compute:
+`PlayerClient::handleLogin` (`server/src/player/PlayerClient.cpp:300`) compute:
 
 ```cpp
 m_type = (1 << pPacket.readGChar());
@@ -340,7 +340,7 @@ So a login-type byte of `0` (GCHAR-decoded) means `PLTYPE_CLIENT`, `4` means `PL
 
 ### Generation selection switch
 
-`PlayerClient::handleLogin`, `server/src/player/PlayerClient.cpp:300-317`:
+`PlayerClient::handleLogin`, `server/src/player/PlayerClient.cpp:302-319`:
 
 ```cpp
 switch (m_type)
@@ -370,7 +370,7 @@ moves a type-0 login between GEN_2 and GEN_3 (below) and decides whether the
 
 Two things happen to an unrecognised login-type byte, in this order:
 
-1. **The generation is chosen from the type.** In this switch (`PlayerClient.cpp:301-317`)
+1. **The generation is chosen from the type.** In this switch (`PlayerClient.cpp:303-319`)
    `default:` shares the `PLTYPE_CLIENT3` case, so a type that matches no other case falls
    into the **GEN_5** branch. The RC and NC login handlers have the same shape
    (`PlayerRC.cpp:146-156`: `default` is RC2 and gets GEN_5; `PlayerNC.cpp:111-119`:
@@ -400,9 +400,9 @@ message "Your client type is unknown."
 | 5, and any value that reaches `default:` | `PLTYPE_CLIENT3` | GEN_5 | present | per-bundle type byte, XOR (`CFileQueue.cpp:266-308`) | 2.22+ (includes 6.037) |
 | 8 | `PLTYPE_WEB` | GEN_1: bundle used as it arrives, no decompression, no cipher | present | raw: no length prefix, no compression, no cipher (`CFileQueue.cpp:198-214`) | Web/embed clients; see [the web client type](#the-web-client-type-8) |
 
-All of this is read from `PlayerClient::handleLogin` (`PlayerClient.cpp:288-422`; the switch
-at `:301-317`, the key and version reads at `:326-346`). The server's output cipher is set
-only for GEN_4 and above and for the web type (`:315`, `:340-341`), so the GEN_2 and GEN_3
+All of this is read from `PlayerClient::handleLogin` (`PlayerClient.cpp:290-424`; the switch
+at `:303-319`, the key and version reads at `:328-348`). The server's output cipher is set
+only for GEN_4 and above and for the web type (`:317`, `:342-343`), so the GEN_2 and GEN_3
 rows send plain zlib bundles back whatever the client does.
 
 **Which class handles the connection.** A type-0 login whose token resolves to
@@ -422,7 +422,7 @@ path covers only level entry. Its differences are in
 `PLTYPE_WEB` is `PLTYPE_ANYCLIENT` (`PlayerLogin.cpp:85`), so `PlayerLogin::msgLoginPacket`
 hands it to a plain `PlayerClient`. It is a normal game client on the GEN_1 codec, and every
 client check applies: the allowed-versions check, the player limit, the localhost and list-server
-verification (`PlayerClient.cpp:390-447`) and the bans, staff-only, admin-IP and double-login
+verification (`PlayerClient.cpp:392-449`) and the bans, staff-only, admin-IP and double-login
 checks in `Player::sendLogin` (`Player.cpp:675-754`). `isRC()` and `isNC()` are false for it,
 so no RC or NC path is reachable. For the double-login rule it counts as a client
 (`Player.cpp:737-738`).
@@ -430,10 +430,10 @@ so no RC or NC path is reachable. For the double-login rule it counts as a clien
 - **Login packet.** The login frame is decoded like every other type's, `[uint16 big-endian
   length][zlib data]` (`IPacketHandler.h:242-251`, `:263-272`, with the connection's initial
   GEN_3 codec). The layout is the key-byte layout: the version id is still `CLVER_UNKNOWN`, so
-  the key branch runs (`PlayerClient.cpp:335-346`): `GCHAR 8`, `GCHAR key`, 8-byte version,
+  the key branch runs (`PlayerClient.cpp:337-348`): `GCHAR 8`, `GCHAR key`, 8-byte version,
   account, password, identity string. `Encryption.reset(key)` has no effect on GEN_1 and the
-  output codec is not set again, because GEN_1 is not above GEN_3 (`:340-341`). The version id
-  comes from `getVersionID` (`Player.cpp:1798-1801`).
+  output codec is not set again, because GEN_1 is not above GEN_3 (`:342-343`). The version id
+  comes from `getVersionID` (`Player.cpp:1246-1249`).
 - **Later inbound frames.** Still `[uint16 big-endian length][bundle]`, but the bundle is used
   as it arrives: `processPacketBundle` returns at once for GEN_1, with no decompression and no
   decryption (`IPacketHandler.h:253-259`). The bundle is then split on `\n`
@@ -459,7 +459,7 @@ this path.
 ### The GEN_2 → GEN_3 downgrade
 
 The switch above always gives `PLTYPE_CLIENT` GEN_2. Immediately after the switch
-(`PlayerClient.cpp:319-332`) the server reads an 8-byte version identifier and looks it up
+(`PlayerClient.cpp:321-334`) the server reads an 8-byte version identifier and looks it up
 with `getVersionID()`. If that identifier is **not** one of the tokens in `clientVersions[]`
 (i.e. it resolves to `CLVER_UNKNOWN`), the server concludes that this is a 1.41-style
 client that also sends an encryption key. It resets the generation to GEN_3 and resets
@@ -483,18 +483,18 @@ if (m_type == PLTYPE_CLIENT)
 `CString::setRead(1)` sets an absolute read position (gs2lib `CString.h`: the read cursor
 becomes `pRead`, clamped to the buffer). It is not a one-byte rewind. Offset 1 is the
 byte just after the login-type byte, so the whole 8-byte version that was just read is
-un-read. The generic "newer clients" block below (`PlayerClient.cpp:335-346`) then
+un-read. The generic "newer clients" block below (`PlayerClient.cpp:337-348`) then
 re-reads from there: first the encryption-key byte, then the 8-byte version.
 
 ## Login Packet Layout
 
-Field order as read in `handleLogin` (`PlayerClient.cpp:298-358`):
+Field order as read in `handleLogin` (`PlayerClient.cpp:300-360`):
 
 1. **Login-type byte**. The server reads a `GCHAR` and shifts it into `PLTYPE_*` as described above.
 2. **(PLTYPE_CLIENT only)** 8-byte version identifier, looked up via `getVersionID()`. May
    trigger the GEN_3 downgrade and the read-cursor reset to offset 1 described above.
 3. **Encryption-key byte**. The server reads it **only when `m_versionId` is still `CLVER_UNKNOWN`** at
-   this point (`PlayerClient.cpp:334-342`). This covers `PLTYPE_CLIENT2`/`CLIENT3`/`WEB`
+   this point (`PlayerClient.cpp:336-344`). This covers `PLTYPE_CLIENT2`/`CLIENT3`/`WEB`
    unconditionally (they skip step 2 entirely, so `m_versionId` is still unknown), plus the
    1.41-style `PLTYPE_CLIENT` case after the reset. In other words, for game-client logins:
    **the key byte is present whenever `m_versionId` is still `CLVER_UNKNOWN`**: GEN_3, GEN_4
@@ -509,7 +509,7 @@ Field order as read in `handleLogin` (`PlayerClient.cpp:298-358`):
        m_fileQueue.setCodec(Encryption.getGeneration(), m_encryptionKey);
    ```
    Don't confuse the two conditions here: the **strictly-greater** `> EncryptionGeneration::GEN_3` check
-   (`PlayerClient.cpp:340`) gates only the *outgoing* (server → client) `m_fileQueue`
+   (`PlayerClient.cpp:342`) gates only the *outgoing* (server → client) `m_fileQueue`
    codec — a GEN_3 client's key is used for its client → server packets, but the server's
    replies to it are plain zlib, never encrypted (see the GEN_3 row below). The NC/RC
    login paths (`PlayerNC.cpp:120`, `PlayerRC.cpp:159`) *do* use `> EncryptionGeneration::GEN_3` to gate
@@ -536,7 +536,7 @@ GEN_3 (pinned gs2lib `CEncryption.cpp:31-34`), and the GEN_3 branch of
 `processPacketBundle` only inflates the bundle (`IPacketHandler.h:269-272`). The first
 packet goes to `parseLoginPacket`, which reads it to the newline with no decrypt step
 (`IPacketHandler.h:229-238`, `:381-438`). The generation is chosen only while that login is
-handled (`PlayerLogin.cpp:79-120`, `PlayerClient.cpp:298-317`). RC2 (type 6) switches to
+handled (`PlayerLogin.cpp:79-120`, `PlayerClient.cpp:300-319`). RC2 (type 6) switches to
 GEN_5 (`PlayerRC.cpp:146-156`). NC (type 3) always gets GEN_2, which is zlib only and reads
 no key (`PlayerNC.cpp:111-127`, `IPacketHandler.h:263-266`).
 
@@ -545,7 +545,7 @@ no key (`PlayerNC.cpp:111-127`, `IPacketHandler.h:263-266`).
 The plain-zlib rule above is for the **login frame the client sends**. The first frame the
 **server** sends on a GEN_5 session (every 2.22+ client, type 5, and RC2, type 6) is typed and
 ciphered like every later frame. `PlayerClient::handleLogin` sets the output codec to GEN_5
-with the login key before anything is queued (`PlayerClient.cpp:337-341`; RC2 the same,
+with the login key before anything is queued (`PlayerClient.cpp:339-343`; RC2 the same,
 `PlayerRC.cpp:158-166`), so the first `sendCompress` already goes through the GEN_5 arm of the
 file queue and the output iterator advances from that frame on. The frame is
 `[uint16 length][compression type][XOR-ciphered body]` (gs2lib `CFileQueue.cpp:266-308`), with
@@ -560,7 +560,7 @@ The XOR then covers at most 12 groups for `0x02` and 4 for the other two
 output codec's `allowPartialIteration` keeps its default `true`, and an uncompressed frame sets
 it `true` again for that frame (`CFileQueue.cpp:290-293`, `:307`); nothing in the server clears it
 on the output codec. The server only clears the flag on the **input** codec, for a client whose
-version id is `CLVER_4_0211` to `CLVER_5_12` (`PlayerClient.cpp:348-350`). The group count is
+version id is `CLVER_4_0211` to `CLVER_5_12` (`PlayerClient.cpp:350-352`). The group count is
 `ceil(len / 4)`, capped by the limit (`CEncryption.cpp:76-78`), so only the first 16 bytes of a
 `0x04` or `0x06` frame and the first 48 bytes of a `0x02` frame are ciphered. The partial last
 group is ciphered only when the cap does not bind: length 16 or less for `0x04` and `0x06`,
@@ -599,7 +599,7 @@ For a client type (`isClient()`: CLIENT, CLIENT2, CLIENT3, WEB), `Player::sendLo
    (`:742-751`).
 
 **The type the list server sees.** `SVO_VERIACC2` and `SVO_PLYRADD` carry the player's
-type as `(char)player->getType()` (`ServerList.cpp:469`, `:340`). That is the `PLTYPE_*` flag
+type as `(char)player->getType()` (`ServerList.cpp:591`, `:462`). That is the `PLTYPE_*` flag
 value, not the wire shift amount, cut to its low byte, so a WEB player's 256 goes out as 0.
 
 ## Per-Generation Wire Framing
@@ -631,7 +631,7 @@ the reference.
 | The client drops the connection when more than `0x40000` (256 KiB) is queued unsent | 1.39, 2.00 to 2.05, 2.17, 2.22, 2.31 |
 | The same limit is `0x800000` bytes for the gen-5 RemoteControl | RemoteControl |
 | The sender refuses a payload that already contains `\n`; 6.x reports "Illegal characters in the outgoing data". Binary data must use the raw-data escape. The decompiled mobile engine logs a similar refusal only before its protocol is set (`Preagonal/FourPlay/quattroplay/src/TGraalConnection.cpp:1325-1331`) | 1.39, 2.05, 6.01r1, 6.03r7 |
-| An account or password of 224 bytes or more is sent in the login as length byte `0xFF` followed by its first 223 bytes. A stock server reads the length with `readGUChar()` (maximum 223), `PlayerClient.cpp:353-354` | 4.20r6, 4.20r8, 5.00r7, 6.01r1, 6.03r7 |
+| An account or password of 224 bytes or more is sent in the login as length byte `0xFF` followed by its first 223 bytes. A stock server reads the length with `readGUChar()` (maximum 223), `PlayerClient.cpp:355-356` | 4.20r6, 4.20r8, 5.00r7, 6.01r1, 6.03r7 |
 | A frame of `0xFFFF` bytes or more is sent as length `0xFFFF` followed by a 4-byte big-endian length (the same escape described under [v7 mode 0](#v7-worlds-engine-builds) below; the reference server cannot receive it: `retrievePacketBundle` reads a `uint16` and nothing else, `IPacketHandler.h:242-251` at origin/beta4, so a frame of 65535 bytes or more from these clients would be misframed) | 6.01r1, 6.03r7 |
 | Before a payload sent as id 93 (and 163 in 6.x) the client sends `PLI_RAWDATA (50)` with an `i3` length, capped at `0x37FFFF`. The reference names PLI 93 `PLI_RC_FILEBROWSER_UP` (gs2lib `IEnums.h:123`) and has no PLI 163; these two ids are whichever packets the notes call the script-upload pair. The raw-data announcement itself matches `PLI_RAWDATA (50)` (`IEnums.h:80`) and the decompiled client (`Preagonal/FourPlay/quattroplay/src/TGraalConnection.cpp:1283-1292`) | 4.20r8, 5.00r7, 6.01r1, 6.03r7 |
 | 2.05 links zlib 1.1.2; 2.02 to 2.02 rev2 import an external `zlib.dll` instead of a compiled-in unit. The wire format is the same | 2.00 to 2.1 test |

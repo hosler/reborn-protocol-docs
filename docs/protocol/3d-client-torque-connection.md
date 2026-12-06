@@ -14,7 +14,7 @@ build, and the statement about 5.24r3 and later does not cover it.
 
 **GServer-v2 has no 3D support.** A search of the reference server's source finds no Torque
 code, no UDP link and no 3D world. What it has is generic: the `hq_level` option that it
-sends to the list server (`server/src/ServerList.cpp:279`, `:482`), the packets
+sends to the list server (`server/src/ServerList.cpp:401`, `:604`), the packets
 `PLO_SERVERLISTCONNECTED` and `PLO_SERVERWARP` (see below), and the 3D clients' version
 tokens in its version table (`server/src/versions.txt:56-67`). The only 3D servers the
 notes mention are community add-ons and rewrites that are not part of this repository. So
@@ -122,7 +122,7 @@ reference.
    has finished (ours-test; this differs from the real client, which starts both together).
 5. **Send `PLO_SERVERLISTCONNECTED` (190)** after the login. Without it the client's
    "Connecting..." window stays over the 3D view even at login step 6. The reference sends
-   it at login (`server/src/player/PlayerClient.cpp:494-496`); see
+   it at login (`server/src/player/PlayerClient.cpp:496-498`); see
    [packet structures](packet-structures.md).
 6. **Answer every file request**, with the file or with `PLO_FILESENDFAILED` (30)
    (`server/src/player/Player.cpp:562`). Login step 6 waits for all of them. The 3D world

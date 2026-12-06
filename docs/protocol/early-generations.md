@@ -89,7 +89,7 @@ framing for `PLTYPE_CLIENT` logins whose token resolves (gs2lib `CFileQueue.cpp:
 **Login.** The first message is a normal id-0 line: a type byte (`' '` = player; the 1.x
 GServers take `'!'` as RemoteControl), the 8-byte `GSERVnnn` token, then the account and the
 password, each as a GSTRING. It is the gen-3 login shape without the key byte. The reference accepts exactly this
-(`PlayerClient.cpp:319-354` on beta4, [Versions and Encryption](versions-encryption.md)). A
+(`PlayerClient.cpp:321-356` on beta4, [Versions and Encryption](versions-encryption.md)). A
 login whose token resolves to `CLVER_1_411` or older is served by `PlayerClientOriginal`
 (`PlayerLogin.cpp:28-43`, `:85-90`), a subclass that replaces only the level-entry methods
 (`warp`, `enterLevel`, `sendStaticLevelData` and `sendDynamicLevelData`,

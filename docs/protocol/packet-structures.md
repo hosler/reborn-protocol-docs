@@ -89,18 +89,18 @@ use the information at the link.
   `clientsidelinks` option is false, the handler replies `PLO_WARPFAILED (15)` with the
   requested name and does nothing else (`:64-68`; upstream `f98c1d55`). The option's own
   comment says that true also means the server accepts client requests to change level
-  (`bin/servers/default/config/serveroptions.txt:326-328`); the stock file sets it true, and
+  (`bin/servers/default/config/serveroptions.txt:327-329`); the stock file sets it false, and
   the setting defaults to false when absent (`server/include/Server.h:154`). Otherwise the
   handler warps as below.
 - If the warp fails, the handler warps the player back to its current level at its current
   position (`:99-104`). If that also fails, it warps to the configured unstick level and
   tile (`:105-111`). Besides the refusal above, the calls the handler makes send
   `PLO_WARPFAILED` too: `warp(string)` sends it when the level cannot be loaded
-  (`PlayerClient.cpp:1223`, `:1249`), and `enterLevel` sends it, with `level->levelName`,
-  when the level data cannot be sent (`PlayerClient.cpp:1336`, `:1348`, `:1363`).
+  (`PlayerClient.cpp:1225`, `:1251`), and `enterLevel` sends it, with `level->levelName`,
+  when the level data cannot be sent (`PlayerClient.cpp:1338`, `:1350`, `:1365`).
 - A client level warp that sends no cache time always gets the board: `sendStaticLevelData`
   no longer substitutes the level's own modification time when the cache time is absent
-  (`PlayerClient.cpp:1481-1488`; upstream `f98c1d55`).
+  (`PlayerClient.cpp:1483-1490`; upstream `f98c1d55`).
 
 **Variant**: PLI_LEVELWARPMOD (30) - includes modification time:
 ```
@@ -187,9 +187,9 @@ agrees on the mechanism (`Preagonal/FourPlay/quattroplay/src/TClient.cpp:1677`, 
 [GUCHAR: message_len] // Length of the message
 [STRING: message]     // Chat message text
 ```
-**Source**: `Player::msgPLI_TOALL` (`server/src/player/Player.cpp:1815-1841`). The server
+**Source**: `Player::msgPLI_TOALL` (`server/src/player/Player.cpp:1817-1843`). The server
 ignores the packet when the sender is jailed. **Reference quirk**: the server does not use
-`message_len` as a length. `Player.cpp:1821` calls `readString(readGUChar())`; the unsigned
+`message_len` as a length. `Player.cpp:1823` calls `readString(readGUChar())`; the unsigned
 char becomes a `CString` holding its decimal text (gs2lib `CString.cpp:133-138`), and
 `readString(const CString&)` (gs2lib `CString.cpp:272-291`) treats that text as a delimiter.
 The server therefore reads the rest of the packet and cuts it at the first occurrence of the
@@ -290,6 +290,24 @@ byte after the sender player ID.
 [GUSHORT: killer_id] // Player ID of the killer
 ```
 
+**Source**: `PlayerClient::msgPLI_CLAIMPKER` (`server/src/player/packets/PlayerClientPackets.cpp:412-509`)
+ignores the claim when the killer is not on the server or is the sender
+(`PlayerClientPackets.cpp:417-418`); it does not check that the sender is dead. In a
+sparring zone it only updates ratings. Otherwise, in this order
+(`PlayerClientPackets.cpp:468-505`):
+1. It sets the killer's `playerkiller` variable and adds one to the killer's kills.
+2. With an NPC-Server, it queues the GS1 `playerkilled` event for the control NPC
+   (`PlayerClientPackets.cpp:477-478`). The event is not sent to clients or run inline. Its
+   first argument is the placeholder `empty`; `#p(0)` is the victim's account name and
+   `#p(1)` the killer's (`server/src/scripting/gs1/GS1MessageCodes.cpp:603`,
+   `server/src/scripting/gs1/GS1Flags.cpp:52-71`). Level NPCs and weapons never receive it.
+3. With `apsystem` on, the killer's AP drops when the killer's AP is above 0 and the
+   victim's is above 19: `diff = ((killerAp / 20) + 1) * (victimAp / 20)`, and
+   `killerAp = max(killerAp - diff, 0)` (`PlayerClientPackets.cpp:482-496`). The killer's AP
+   timer is then set from `aptime[apidx]`, with `apidx = killerAp / 20` and index 5 when the
+   new AP is 99 (`PlayerClientPackets.cpp:500-503`; see `APCOUNTER` for the bands).
+   `ALIGNMENT` is sent to the killer.
+
 **Reported client behaviour** (squirelworks' client-analysis notes, `manual/02-protocol/04-pli.md`,
 client checks section; not verified against the reference): `PLI_CLAIMPKER (14)` was first sent by the 1.3 test build.
 
@@ -302,7 +320,7 @@ client checks section; not verified against the reference): `PLI_CLAIMPKER (14)`
 The server does not check that the sender is the leader. It needs only a level with
 players, applies the properties, and relays them to every player in the level part except
 the leader, which is the first player in the level's list (`msgPLI_BADDYPROPS`,
-`PlayerClientPackets.cpp:502-529`).
+`PlayerClientPackets.cpp:512-539`).
 
 ### PLI_BADDYHURT (16) - Hurt Baddy
 **Trigger**: Baddy takes damage
@@ -312,7 +330,7 @@ the leader, which is the first player in the level's list (`msgPLI_BADDYPROPS`,
 [GCHAR: hurt_dy]     // Knockback Y (midpoint 64)
 [GUCHAR: damage]     // Damage amount, in half hearts
 ```
-**Source**: `msgPLI_BADDYHURT` (`PlayerClientPackets.cpp:531-549`). The four fields are
+**Source**: `msgPLI_BADDYHURT` (`PlayerClientPackets.cpp:541-559`). The four fields are
 documented only in a comment. The server does not parse them. It forwards the raw bytes as
 `PLO_BADDYHURT` to the level leader only, and ignores the packet when there is no leader.
 
@@ -342,7 +360,7 @@ the New World betas. The image runs to the end of the packet. The server answers
 [STRING: flag_data]  // Format: "flag_name=value" or "flag_name"
 ```
 
-The reference server turns `name=` with an empty value into a delete (`PlayerClientPackets.cpp:596-601`).
+The reference server turns `name=` with an empty value into a delete (`PlayerClientPackets.cpp:606-611`).
 
 **Reported client behaviour** (1.21 and later; read from the 2.05 sender; squirelworks' client-analysis notes, `protocol/packet-layouts.md`; not verified against the reference):
 - The body is the whole rest of the message, `name` or `name=value`. There is no length prefix.
@@ -355,7 +373,7 @@ The reference server turns `name=` with an empty value into a delete (`PlayerCli
 ```
 
 **Reported client behaviour** (1.21 and later; squirelworks' client-analysis notes, `protocol/packet-layouts.md`; not verified against the reference): the body is the rest of the message, the flag name
-only (the reference server also accepts `name=value`; it then deletes only a flag holding a string value, `server/src/player/packets/PlayerClientPackets.cpp:693-727`). `local.` flags are never sent, as with `PLI_FLAGSET`.
+only (the reference server also accepts `name=value`; it then deletes only a flag holding a string value, `server/src/player/packets/PlayerClientPackets.cpp:703-737`). `local.` flags are never sent, as with `PLI_FLAGSET`.
 
 ### PLI_OPENCHEST (20) - Open Chest
 **Trigger**: Player opens a treasure chest
@@ -367,7 +385,7 @@ only (the reference server also accepts `name=value`; it then deletes only a fla
 **Original clients** (reported, not verified against the reference): sent from 1.21; the New
 World beta clients do not send it. The server replies with `PLO_LEVELCHEST` in the 3-byte
 opened form (the reference sends this form in reply to `PLI_OPENCHEST`,
-`server/src/player/packets/PlayerClientPackets.cpp:737-756`; squirelworks' client-analysis
+`server/src/player/packets/PlayerClientPackets.cpp:747-766`; squirelworks' client-analysis
 notes, `protocol/packet-layouts.md`).
 
 ### PLI_PUTNPC (21) - Place NPC
@@ -382,7 +400,7 @@ notes, `protocol/packet-layouts.md`).
 ```
 A `GUCHAR` holds 0 to 223, so the largest position is 111.5 tiles. On a gmap the server
 reads the position as a **whole-map** tile position and picks the cell from it
-(`PlayerClientPackets.cpp:761-787`, `Server.cpp:1514-1522`). The reference client has no sender for this packet. See
+(`PlayerClientPackets.cpp:771-797`, `Server.cpp:1514-1522`). The reference client has no sender for this packet. See
 [GMAP](gmap.md#position-frames-sent-by-the-client).
 
 ### PLI_NPCDEL (22) - Delete NPC
@@ -393,7 +411,7 @@ reads the position as a **whole-map** tile position and picks the cell from it
 
 **Reported client behaviour** (1.21 and later; squirelworks' client-analysis notes, `protocol/packet-layouts.md`; not verified against the reference): the 2.05 client sends it only for NPCs with id > 0.
 When the NPC is one of the player's weapons it sends `PLI_NPCWEAPONDEL (29)` with the weapon
-name instead. The reference server ignores the packet when it has an NPC-server (`PlayerClientPackets.cpp:793`).
+name instead. The reference server ignores the packet when it has an NPC-server (`PlayerClientPackets.cpp:803`).
 
 ### PLI_WANTFILE (23) - Request File
 **Trigger**: Client needs a file (image, level, etc.)
@@ -405,14 +423,14 @@ name instead. The reference server ignores the packet when it has an NPC-server 
 prefix. At login 2.22 sends `PLI_UPDATEFILE (34)` for the default images (sword, shield,
 body, bomb) and then 23 for the rest. The reference reads the name the same way and adds
 `.gif` for clients below 2.1 when the name has no extension
-(`server/src/player/packets/PlayerClientPackets.cpp:808-813`).
+(`server/src/player/packets/PlayerClientPackets.cpp:818-823`).
 
 ### PLI_SHOWIMGPLAYER (24) - Show Image
 **Trigger**: Player displays an image to others
 ```
 [IMAGE_DATA...]      // Image display data; the server does not parse it
 ```
-**Source**: `msgPLI_SHOWIMGPLAYER` (`PlayerClientPackets.cpp:821-825`) relays
+**Source**: `msgPLI_SHOWIMGPLAYER` (`PlayerClientPackets.cpp:831-835`) relays
 `PLO_SHOWIMGPLAYER (32) >> short player_id << body` to nearby players, excluding the
 sender. The reference enum name is `PLI_SHOWIMGPLAYER` (gs2lib `IEnums.h:56`).
 
@@ -480,7 +498,7 @@ when the packet is long enough (`Preagonal/FourPlay/quattroplay/src/TClient.cpp:
 **Reported client behaviour** (1.28 beta 2 and later; squirelworks' client-analysis notes, `protocol/chat-pm-rc.md`; not verified against the reference): the message after the id list is gtokenized
 text, to the end of the packet.
 
-The reference server blocks a jailed non-staff player from PMing a non-staff player and answers with a "From jail you can only send PMs to admins (RCs)" message (`server/src/player/Player.cpp:1899-1904`).
+The reference server blocks a jailed non-staff player from PMing a non-staff player and answers with a "From jail you can only send PMs to admins (RCs)" message (`server/src/player/Player.cpp:1901-1906`).
 
 ### PLI_NPCWEAPONDEL (29) - Delete NPC Weapon
 **Trigger**: Player removes weapon from inventory
@@ -497,7 +515,7 @@ the player's weapons, the 2.05 client sends this id with the weapon name instead
 ```
 [GUSHORT: count]     // Packets the client counts as sent
 ```
-**Source**: `Player::msgPLI_PACKETCOUNT` (`server/src/player/Player.cpp:1914-1922`) logs a
+**Source**: `Player::msgPLI_PACKETCOUNT` (`server/src/player/Player.cpp:1916-1924`) logs a
 warning when `count` differs from the server's own packet counter, or when that counter
 is above 10000. It then resets the counter to 0. It sends nothing back.
 
@@ -515,7 +533,7 @@ so the reference's check never runs for them.
 ```
 
 **Reported client behaviour** (1.38 and later; squirelworks' client-analysis notes, `protocol/packet-layouts.md`, weapons section; not verified against the reference): the 2.05 client only ever sends type 0, a built-in
-weapon by item index. Any nonzero type (the layout's NPC form; the reference reads a `GINT3` NPC id, `PlayerClientPackets.cpp:909-912`) is not sent
+weapon by item index. Any nonzero type (the layout's NPC form; the reference reads a `GINT3` NPC id, `PlayerClientPackets.cpp:919-922`) is not sent
 by that build.
 
 ### PLI_UPDATEFILE (34) - File Update Check
@@ -528,7 +546,7 @@ by that build.
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/packet-layouts.md`; `protocol/v5x-clients.md`; not verified against the reference): `PLI_UPDATEFILE (34)` is first sent by 1.42 (NewMain). 5.00r7's update-package downloader also
 uses 34 (with a modification time) and `PLI_VERIFYWANTSEND (47)`. The reference also adds `.gif`
 to a name with no extension for clients below 2.1
-(`server/src/player/packets/PlayerClientPackets.cpp:963-966`).
+(`server/src/player/packets/PlayerClientPackets.cpp:973-976`).
 
 ### PLI_ADJACENTLEVEL (35) - Request Adjacent Level
 **Trigger**: Client requests neighboring level data
@@ -539,9 +557,9 @@ to a name with no extension for clients below 2.1
 
 **Reported client behaviour** (2.01 and later; squirelworks' client-analysis notes, `protocol/packet-layouts.md`, level-navigation section; not verified against the reference): `mod_time` is all zeros when the client has no cached
 copy of the level. The server answers by sending that level's static data for preloading: the sub-level if the name is a segment of the player's current gmap, otherwise the cached level data
-(`msgPLI_ADJACENTLEVEL`, `PlayerClientPackets.cpp:1001-1031`). It no longer follows the data
+(`msgPLI_ADJACENTLEVEL`, `PlayerClientPackets.cpp:1011-1041`). It no longer follows the data
 with `PLO_SETACTIVELEVEL` (156), for either case (upstream `042b7c8f`), and it records the
-level as seen (`cacheStaticLevelAsSeen`, `PlayerClient.cpp:1792`, upstream `3f11bb8c`), so a
+level as seen (`cacheStaticLevelAsSeen`, `PlayerClient.cpp:1794`, upstream `3f11bb8c`), so a
 later warp into that level with a matching cache time sends no board.
 
 ### PLI_HITOBJECTS (36) - Hit Objects
@@ -556,7 +574,7 @@ later warp into that level with a matching cache time sends no board.
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/packet-layouts.md`; not verified against the reference): sent from 2.01; no call site was matched in 2.22 or 2.31. The power byte
 is the power doubled, as in the server's half-heart units.
 The reference reads the power with `readGChar` and subtracts `power * 2` half-hearts from an NPC
-(`server/src/player/packets/PlayerClientPackets.cpp:1039`, `:1060`), that is, it treats the
+(`server/src/player/packets/PlayerClientPackets.cpp:1046`, `:1066`), that is, it treats the
 byte as hearts, while the client byte is in half-hearts.
 
 ### PLI_LANGUAGE (37) - Set Language
@@ -586,19 +604,19 @@ See [PLO_SETACTIVELEVEL](#plo_setactivelevel-156---set-active-level). A referenc
 to the same action path as any other trigger action.
 
 **Delivery rule** (read from source, not run). In order:
-1. The action name (`actions[0]`) is trimmed and lower-cased (`server/src/player/packets/PlayerClientPackets.cpp:1081-1082`).
+1. The action name (`actions[0]`) is trimmed and lower-cased (`server/src/player/packets/PlayerClientPackets.cpp:1091-1092`).
 2. The built-in `gr.*` hacks run (some return early), then the trigger dispatcher
-   (`:1312`). It matches the whole name. `serverside,<weapon>,...` raises the trigger-action
+   (`:1322`). It matches the whole name. `serverside,<weapon>,...` raises the trigger-action
    event on that weapon's server-side script, and `servernpc,<name>,...` on the NPC found by
    name; both return true even when the target is missing, and both return false (not
    handled) when no NPC server runs (`server/src/TriggerCommandHandlers.cpp:30-60`, events at
    `:40` and `:56`).
 3. A name the dispatcher did not handle that starts with `server`, with an NPC server running,
-   becomes a `TRIGGERACTION` event on the control NPC (`PlayerClientPackets.cpp:1313-1319`).
+   becomes a `TRIGGERACTION` event on the control NPC (`PlayerClientPackets.cpp:1323-1329`).
 4. Consume versus relay: with an NPC server every such action is consumed (steps 2 and 3
    never relay). Otherwise, and for every other name, the packet is relayed to the other
    players in the cell when `sendplayertriggers` is on, and with an NPC server it also
-   becomes an event on the level NPCs at the position (`:1321-1328`).
+   becomes an event on the level NPCs at the position (`:1331-1338`).
 
 A script's own `triggeraction` is a separate path and is never consumed: `clientside` goes to
 the nearest player source, anything else is broadcast with `Server::sendTriggerAction` to the
@@ -612,7 +630,7 @@ level (`server/src/scripting/gs1/GS1Commands.cpp:3677-3689`, `server/src/Server.
 ```
 **Source**: gs2lib `IEnums.h:71` names it `PLI_TAMPERCHECK` and gives the layout in a
 comment. The server handler reads the packet as one string and discards it
-(`msgPLI_TAMPERCHECK`, `PlayerClientPackets.cpp:1337-1341`). It is not a map request.
+(`msgPLI_TAMPERCHECK`, `PlayerClientPackets.cpp:1347-1351`). It is not a map request.
 
 **What the real clients send** (reported by squirelworks from captures, not verified against the reference; squirelworks' client-analysis notes, `version-profiles/tampercheck-values.tsv`). Only 2.17, 2.22 and 2.31 send it; 3.04, 3.153 and 6.x do not.
 It is 10 raw bytes, a constant per build, identical across logins, accounts and login keys:
@@ -646,22 +664,22 @@ could reject a different value is untested, since the reference discards it.
 [STRING: shoot_params] // Shoot parameters
 ```
 **Source**: `PlayerClient::msgPLI_SHOOT`
-(`GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:1343-1387` at origin/beta4). The server
+(`GServer-v2/server/src/player/packets/PlayerClientPackets.cpp:1353-1397` at origin/beta4). The server
 comments give the angle as "0 to 2*pi = 0-220" and the power as "44 parts of a tile, up
 to 5 whole tiles (220)". An earlier revision of this page gave x/y as pixels/16, the
 angle as 0-π, and the power as pixels. Those units are wrong.
 
 `readGChar()` returns a signed `char` (`byte - 32`, gs2lib `CString.cpp:1611-1616`), so a
 wire byte below 32 reads as a negative x or y (in units of 8 px) and the z is `16 * (value - 50)`
-with no lower bound. Power 0 forces the relayed gravity to 0 (`:1367-1368`).
+with no lower bound. Power 0 forces the relayed gravity to 0 (`:1377-1378`).
 
 The z_angle range is conflicting in the server source. The comment at
-`PlayerClientPackets.cpp:1362` says "-pi to pi", but `Server.cpp:2543,2551` clamps to ±π/2
+`PlayerClientPackets.cpp:1372` says "-pi to pi", but `Server.cpp:2543,2551` clamps to ±π/2
 with 110 as the centre, and `LevelShoot.h:20` agrees. This page uses ±π/2.
 
 The body carries no gravity field. The server takes the relayed gravity from the script
-variable `gravity` (tiles, default 2.0; `PlayerClientPackets.cpp:1364`) and forces it to 0
-when `power` is 0 (`:1367-1368`). The `PLO_SHOOT (175)` relay has no gravity field at all;
+variable `gravity` (tiles, default 2.0; `PlayerClientPackets.cpp:1374`) and forces it to 0
+when `power` is 0 (`:1377-1378`). The `PLO_SHOOT (175)` relay has no gravity field at all;
 only the `PLO_SHOOT2 (191)` relay carries it, as the 2-byte value described under
 [Shoot gravity units](#shoot-gravity-units).
 
@@ -670,7 +688,7 @@ only the `PLO_SHOOT2 (191)` relay carries it, as the 2-byte value described unde
 
 Upstream 85cb534c changed this reader from plain pixels and a one-byte gravity to the
 X2-style pixel form and a 2-byte gravity, the same shape the clients use. The layout
-GServer-v2 reads (`msgPLI_SHOOT2`, `PlayerClientPackets.cpp:1389-1436` at origin/beta4) is:
+GServer-v2 reads (`msgPLI_SHOOT2`, `PlayerClientPackets.cpp:1399-1446` at origin/beta4) is:
 
 ```
 [GUSHORT: x]         // X2 pixel form: magnitude = value >> 1 pixels, bit 0 = sign; level-local
@@ -692,12 +710,12 @@ x, y and z use `PropertyPixelCoordinate` (`server/src/utilities/PropertySerializ
 at origin/beta4): the wire value is `(abs(pixels) << 1) | (pixels < 0)`, written as a GSHORT
 (two bytes of 7 bits each, each plus 32). The reader turns the local position into a global
 pixel position from the map column and row plus the local pixels
-(`PlayerClientPackets.cpp:1409`) and sets `gravityInTiles = pixelCoordinate / 256.0f`
-(`:1419`). Unlike `PLI_SHOOT`, this reader does not zero the gravity when `power` is 0.
+(`PlayerClientPackets.cpp:1419`) and sets `gravityInTiles = pixelCoordinate / 256.0f`
+(`:1429`). Unlike `PLI_SHOOT`, this reader does not zero the gravity when `power` is 0.
 
 **The gani length is read as a GSHORT, but written as a GCHAR.** The relay writes the length
 with `writeGChar` (`Player.cpp:277` at origin/beta4), and the clients send a GCHAR length (see
-below). The reader at `PlayerClientPackets.cpp:1404` still calls `readGUShort()` for it. For a
+below). The reader at `PlayerClientPackets.cpp:1414` still calls `readGUShort()` for it. For a
 client body with a GCHAR length the reader therefore takes the length byte and the first gani
 character as one two-byte length. This page records both sides as they are in the source. Nothing
 here says the mismatch is intended, and no run of the reader against a real client body has
@@ -760,8 +778,8 @@ At origin/beta4 the server carries gravity in tiles and writes it as the 2-byte
 
 | Path | Gravity in tiles | Sent in `PLO_SHOOT2` | Source |
 |---|---|---|---|
-| `PLI_SHOOT (40)` relay | script `gravity` (default 2.0), 0 when `power` is 0 | `round(tiles * 256)`, X2 GSHORT (2.0 → 512, wire value 1024) | `PlayerClientPackets.cpp:1364,1367-1368`; `Player.cpp:265,276` |
-| `PLI_SHOOT2 (48)` relay | received value `/ 256` | `round(tiles * 256)` again (round trip) | `PlayerClientPackets.cpp:1419`; `Player.cpp:265,276` |
+| `PLI_SHOOT (40)` relay | script `gravity` (default 2.0), 0 when `power` is 0 | `round(tiles * 256)`, X2 GSHORT (2.0 → 512, wire value 1024) | `PlayerClientPackets.cpp:1374,1377-1378`; `Player.cpp:265,276` |
+| `PLI_SHOOT2 (48)` relay | received value `/ 256` | `round(tiles * 256)` again (round trip) | `PlayerClientPackets.cpp:1429`; `Player.cpp:265,276` |
 | NPC-server shot | `LevelShoot.gravity` (default 2.0) | `round(tiles * 256)` | `GServer-v2/server/include/level/LevelShoot.h:54`; `Server::sendShootToOneLevel`, `Server.cpp:2553` |
 | `PLO_SHOOT (175)` | not carried | not carried | `Player.cpp:239-256` |
 
@@ -783,8 +801,8 @@ unchanged) are gone from the reference.
 Unverified beyond the gs2lib `IEnums.h:74` comment: the reference server registers no
 handler for this id. It falls through to `Player::msgPLI_NULL`, which logs the packet as
 unknown and disconnects the player on the third invalid packet before its counter is reset,
-which happens once a minute (`server/src/player/Player.cpp:292`, `:1713-1731`;
-`server/src/player/PlayerClient.cpp:277-281`).
+which happens once a minute (`server/src/player/Player.cpp:292`, `:1779-1797`;
+`server/src/player/PlayerClient.cpp:279-283`).
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/lab-checks-2026-10-24.md`, buddy/ignore/mute section; not verified against the reference): in 2.17 and later, not 6.03r7, the client sends one message per click in
 the player list, matching the enum layout: `GSHORT` player id, then 1 to mute or 0 to unmute.
@@ -795,7 +813,7 @@ So the reference disconnects a player on the third such packet before the counte
 ```
 [STRING: process_data] // gtokenized, newline-separated process list
 ```
-**Source**: `msgPLI_PROCESSLIST` (`PlayerClientPackets.cpp:1453-1457`) guntokenizes the
+**Source**: `msgPLI_PROCESSLIST` (`PlayerClientPackets.cpp:1463-1467`) guntokenizes the
 string, splits it on newlines and discards the result. The request in the other
 direction is `PLO_HASPROCESSRUNNING (183)`, which the client answers with
 `PLI_PROCESSRUNNING (45)` (gs2lib `IEnums.h:76`, `:304`).
@@ -823,11 +841,11 @@ for this id.
 [GCHAR: 1]
 ```
 Layout from the gs2lib `IEnums.h:77` comment. The server handler is no longer empty
-(`msgPLI_ENTERLEVEL`, `PlayerClientPackets.cpp:1459-1492`; upstream `042b7c8f`). For the
+(`msgPLI_ENTERLEVEL`, `PlayerClientPackets.cpp:1469-1502`; upstream `042b7c8f`). For the
 player's current segment it runs `enterSubLevel`, which sends the dynamic data of that
-segment (board changes, NPCs and the other props, `PlayerClient.cpp:1370-1410`, with the
-sparringzone 100 AP to 99 rule at `:1379-1385`), and marks that segment and its eight
-neighbours as seen (`cacheDynamicLevelAsSeen`, `PlayerClientPackets.cpp:1467-1488`). On a gmap this is where the NPCs
+segment (board changes, NPCs and the other props, `PlayerClient.cpp:1372-1412`, with the
+sparringzone 100 AP to 99 rule at `:1381-1387`), and marks that segment and its eight
+neighbours as seen (`cacheDynamicLevelAsSeen`, `PlayerClientPackets.cpp:1477-1498`). On a gmap this is where the NPCs
 of a new segment arrive: the `GMAPLEVELX`/`GMAPLEVELY` setters now only clamp and store the
 cell and send nothing (`PlayerProps.cpp:906-937`). A client that does not send `PLI_ENTERLEVEL`
 on a segment change gets no NPCs for the new segment (as read from the source, not run).
@@ -861,11 +879,11 @@ The server parses it with `readGUInt()`, which is the 3-byte GINT3 read
 ```
 [STRING: account_name] // Account whose profile is wanted, to end of packet
 ```
-**Source**: `Player::msgPLI_PROFILEGET` (`server/src/player/Player.cpp:1940-1945`) does not
+**Source**: `Player::msgPLI_PROFILEGET` (`server/src/player/Player.cpp:1942-1949`) does not
 parse the body. It forwards the whole packet, id byte included, to the list server as
 `SVO_GETPROF >> short player_id`. The list server skips that id byte and reads the account
 name (`graal-serverlist/server/src/ServerConnection.cpp:868-876`). It answers with the
-profile fields.
+profile fields. It first clears the scripted-profile flag (`Player.cpp:1944`).
 
 ### PLI_PROFILESET (81) - Set Own Profile
 **Trigger**: Client saves its own profile
@@ -881,9 +899,9 @@ profile fields.
 [GCHAR: len][STRING: hangout]
 [GCHAR: len][STRING: quote]
 ```
-**Source**: `Player::msgPLI_PROFILESET` (`Player.cpp:1947-1955`) ignores the packet unless the
-account name matches. Otherwise it forwards the whole packet, id byte included, to the
-list server as `SVO_SETPROF`. The list server skips the id byte and reads the nine
+**Source**: `Player::msgPLI_PROFILESET` (`Player.cpp:1951-1961`) ignores the packet unless the
+account name matches. Otherwise it clears the scripted-profile flag (`Player.cpp:1956`) and forwards the whole
+packet, id byte included, to the list server as `SVO_SETPROF`. The list server skips the id byte and reads the nine
 length-prefixed fields above (`graal-serverlist/server/src/ServerConnection.cpp:904-926`).
 
 **Reported client behaviour** (1.39 and later; not 6.03r7; squirelworks' client-analysis notes, `protocol/chat-pm-rc.md`; not verified against the reference): the 2.05 client fills the fields from the
@@ -892,7 +910,7 @@ number in that build. The quote is the quote box's lines joined with spaces and 
 characters. The Send button also works in **another** online player's profile window, and
 then field 0 is that player's account.
 
-That is why the reference's account check matters: the server drops the packet unless field 0 equals the sender's account (`server/src/player/Player.cpp:1949-1950`), so a server must not take field 0 as proof of who is editing.
+That is why the reference's account check matters: the server drops the packet unless field 0 equals the sender's account (`server/src/player/Player.cpp:1953-1954`), so a server must not take field 0 as proof of who is editing.
 
 ## Player Properties (PLI_PLAYERPROPS Data)
 
@@ -912,13 +930,13 @@ Player properties use the following format:
 **NICKNAME (0)**: `[GCHAR: length][string]`
 **MAXPOWER (1)**: `[GCHAR: full_hearts]` (1 byte, whole hearts, not half-hearts). The
 reference list binds `FULLHEARTS` to `account.maxHitpoints`
-(`GServer-v2/server/include/object/Player.h:704`). Only CURPOWER (2) uses half-hearts.
+(`GServer-v2/server/include/object/Player.h:719`). Only CURPOWER (2) uses half-hearts.
 **CURPOWER (2)**: `[GCHAR: current_power]` (1 byte, half-hearts)
 **RUPEESCOUNT (3)**: `[GINT3: rupee_count]` (**3 bytes**, not 1)
 **ARROWSCOUNT (4)**: `[GCHAR: arrow_count]`
 **BOMBSCOUNT (5)**: `[GCHAR: bomb_count]`
 **GLOVEPOWER (6)**: `[GCHAR: glove_power]` (0-3)
-**BOMBPOWER (7)**: `[GCHAR: bomb_power]` (0-3 as the reference uses it; it stores a plain numeric byte, `server/include/object/Player.h:710` at GServer-v2 beta4, and the 2.05 client is reported to send 10, see below)
+**BOMBPOWER (7)**: `[GCHAR: bomb_power]` (0-3 as the reference uses it; it stores a plain numeric byte, `server/include/object/Player.h:725` at GServer-v2 beta4, and the 2.05 client is reported to send 10, see below)
 **SWORDPOWER (8)**: Variable format (see below)
 **SHIELDPOWER (9)**: Variable format (see below)
 
@@ -1001,7 +1019,7 @@ client version (`server/src/utilities/PropertySerializers.cpp:223-267`).
 
 **CURCHAT (12)**: `[GCHAR: length][string]` - Current chat bubble. Local chat is carried by
 this prop inside `PLI_PLAYERPROPS`; the server parses its chat commands from it
-(`server/src/player/PlayerProps.cpp:426-439`, `server/src/player/PlayerClient.cpp:678`).
+(`server/src/player/PlayerProps.cpp:426-439`, `server/src/player/PlayerClient.cpp:680`).
 Public chat is `PLI_TOALL`, below. Reported, not verified against the reference, for the 2.05
 client (squirelworks' client-analysis notes, `client-internals/chat-text.md` and
 `protocol/chat-pm-rc.md`): chat-bar text that starts with `toall:`
@@ -1023,7 +1041,7 @@ client version or handshake. Each byte is a palette index (+32 encoded). See
 **CARRYSPRITE (19)**: one unsafe GCHAR byte. The oracle maps it to
 `PropertyUnsafeByte`. Its writer adds 32 without the ordinary G-byte clamp. Values
 above 223 therefore differ from a clamped-byte writer
-(`server/include/object/Player.h:722`,
+(`server/include/object/Player.h:737`,
 `server/include/utilities/PropertySerializers.h:231-260`).
 **CURLEVEL (20)**: `[GCHAR: length][string]` - Current level name
 **HORSEGIF (21)**: `[GCHAR: length][string]` - Horse image
@@ -1033,6 +1051,15 @@ that 1 byte. Otherwise, it is 5 bytes (`first` + 4 color bytes). Visual effect c
 The reference shows only the byte layout, not what the four bytes mean
 **CARRYNPC (24)**: `[GINT3: npc_id]` (**3 bytes**) - Carried NPC ID
 **APCOUNTER (25)**: `[GSHORT: ap_time]` (**2 bytes** — not 1) - AP recovery counter
+  - The server counts it down once a second and, at zero, adds 1 AP (up to 100) and reloads
+    it from the `aptime0` to `aptime5` options, in seconds per AP point, chosen by the new
+    AP: `aptime0` for 0-19, `aptime1` 20-39, `aptime2` 40-59, `aptime3` 60-79, `aptime4`
+    80-98 and `aptime5` 99-100 (`server/src/player/PlayerClient.cpp:246-264`). The counter
+    runs only with `apsystem` on and a current level (`PlayerClient.cpp:240`), and not
+    while the player is paused or in a sparring zone. `aptime5` is the sixth
+    option (`server/include/Server.h:175`); the shipped defaults are 30, 90, 300, 600, 1200
+    and 1200 (`bin/servers/default/config/serveroptions.txt:104-111`). Before fd46f2b7 there
+    were five and `aptime4` covered 80-100.
 **MAGICPOINTS (26)**: `[GCHAR: mp_count]` - Magic points
 **KILLSCOUNT (27)**: `[GINT3: kill_count]` (**3 bytes**) - Player kills
 **DEATHSCOUNT (28)**: `[GINT3: death_count]` (**3 bytes**) - Player deaths
@@ -1073,7 +1100,7 @@ integer, not one byte or five raw octets. The independent list-server reader cal
 | 80 | Z2 | `[GSHORT]` (2 bytes) high-precision Z pixel coord |
 | 81 | PLAYERLISTCATEGORY | `[GCHAR]` (1 byte) |
 | 82 | COMMUNITYNAME | `[GCHAR: length][string]` |
-| 83 | GRALATS2 | `[GBYTE5]` (5 bytes): the gralat count, the wider form of `GRALATS` (3, `GBYTE3`). The enum entry was `UNKNOWN83` until upstream `33696b28` (`server/include/player/PlayerProps.h:112`; gs2lib `6.x+`). The reference handles it: it is in `FOR_LIST_OF_PLAYER_PROPS`, bound to the same `account.character.gralats` field as `GRALATS` (`server/include/object/Player.h:786`). A client set (`PlayerProps.cpp:1118-1130`) is ignored when it equals the stored count, reverted unless the restricted-prop check passes, clamped to 0 to 999,999,999, and marks `GRALATS` changed too. A `GRALATS` set marks `GRALATS2` changed (`:257`) and keeps its own clamp of 9,999,999 (`:255`). The admin gate covers both (`:1180`). The server sends it on item pickup, clamped to 999,999,999 (`server/src/level/LevelItem.cpp:60-72`, `PlayerClient.cpp:2280`), and in the death-drop burst after `GRALATS`, `ARROWS` and `BOMBS` (`PlayerClient.cpp:2024`). Account load and the script `rupees`/`gralats` setters clamp to 0 to 999,999,999 and mark both props (`FlatFileAccountLoader.cpp:262-270`, `Player.cpp:1416-1430`); the profile text reads `GRALATS2` (`ServerList.cpp:618`, `:674`). Not established: whether the reference version-gates prop 83; no gate was found in the prop send path |
+| 83 | GRALATS2 | `[GBYTE5]` (5 bytes): the gralat count, the wider form of `GRALATS` (3, `GBYTE3`). The enum entry was `UNKNOWN83` until upstream `33696b28` (`server/include/player/PlayerProps.h:112`; gs2lib `6.x+`). The reference handles it: it is in `FOR_LIST_OF_PLAYER_PROPS`, bound to the same `account.character.gralats` field as `GRALATS` (`server/include/object/Player.h:801`). A client set (`PlayerProps.cpp:1118-1130`) is ignored when it equals the stored count, reverted unless the restricted-prop check passes, clamped to 0 to 999,999,999, and marks `GRALATS` changed too. A `GRALATS` set marks `GRALATS2` changed (`:257`) and keeps its own clamp of 9,999,999 (`:255`). The admin gate covers both (`:1180`). The server sends it on item pickup, clamped to 999,999,999 (`server/src/level/LevelItem.cpp:60-72`, `PlayerClient.cpp:2282`), and in the death-drop burst after `GRALATS`, `ARROWS` and `BOMBS` (`PlayerClient.cpp:2026`). Account load and the script `rupees`/`gralats` setters clamp to 0 to 999,999,999 and mark both props (`FlatFileAccountLoader.cpp:262-270`, `Player.cpp:1482-1496`); the profile text reads `GRALATS2` (`ServerList.cpp:776`, `:111`). Not established: whether the reference version-gates prop 83; no gate was found in the prop send path |
 
 If a parser treats 37-74 as one flat GATTRIB block, it misaligns each subsequent
 property. Props **51** (void) and **53** (1 byte, not a string) also frequently
@@ -1167,7 +1194,7 @@ The reference spells out the forms of props 8, 9, 11, 17 and 36 above; this tabl
 | 19 CARRYSPRITE | −1 for none, 0, 200, 201, or tile-based values. The decompiled mobile engine writes the same set: none 0x1f (-1), 0x41 -> 0, 0x42 -> 200, 0xef -> 201, else sprite - 4 (`Preagonal/FourPlay/quattroplay/src/TPlayer.cpp:3221-3236`) |
 | 30, 31 IPADDR, UDPPORT | feed the UDP peer channel |
 | 36 RATING | rating = `b0 × 32 + ((b1 & 0x7F) >> 2)`, deviation = `(b1 & 3) × 128 + b2` (the raw GCHAR bytes after −32), which is the reference's packing read byte by byte (`PropertySerializers.cpp:350-361`) |
-| 7, 23 | reported as constants in 2.05: bomb power 10 and effect colours 0 (the mobile engine does the same: `Preagonal/FourPlay/quattroplay/src/TPlayer.cpp:3162-3164`, `:3251-3254`). The reference stores prop 7 as a plain numeric byte (`server/include/object/Player.h:718` at GServer-v2 beta4), and a value of 10 is what these clients send |
+| 7, 23 | reported as constants in 2.05: bomb power 10 and effect colours 0 (the mobile engine does the same: `Preagonal/FourPlay/quattroplay/src/TPlayer.cpp:3162-3164`, `:3251-3254`). The reference stores prop 7 as a plain numeric byte (`server/include/object/Player.h:725` at GServer-v2 beta4), and a value of 10 is what these clients send |
 
 Stream-level details of the same client, reported for 2.00 and 2.05 and not verified against the reference:
 
@@ -1406,20 +1433,50 @@ NC (NPC Control) clients use these packets for NPC and content management.
 ```
 [STRING: request] // gtokenized (quoted CSV) string
 ```
-After guntokenizing, the request is a `\n`-separated `weapon`, `type`, `option` and
-optional further parameters, for example `<weapon>,lister,serverinfo`. The server answers
+The request is a quoted-CSV line of `weapon`, `type`, `option` and optional further
+parameters, for example `<weapon>,lister,serverinfo`. The reference splits it with
+`string::fromCSV` and ignores an empty packet or one with fewer than three fields
+(`server/src/player/PlayerRequestText.cpp:21-27`). The server answers
 from the type and option, for example by forwarding to the list server or with
 `PLO_SERVERTEXT`. There is no key/value store on this path
-(`Player::msgPLI_REQUESTTEXT`, `server/src/player/PlayerRequestText.cpp:18-158`).
+(`Player::msgPLI_REQUESTTEXT`, `server/src/player/PlayerRequestText.cpp:18-160`).
 
 ### PLI_SENDTEXT (154) - Send Server Text
 **Trigger**: Client sends text to the server or the list server
 ```
 [STRING: text] // gtokenized (quoted CSV) string, same shape as PLI_REQUESTTEXT
 ```
-Handled by `Player::msgPLI_SENDTEXT` (`PlayerRequestText.cpp:160-278`). The reference
-reads `weapon`, `type`, `option` and the remaining parameters, with the same dispatch on
-`type` as PLI_REQUESTTEXT (for example `irc` and `lister`).
+Handled by `Player::msgPLI_SENDTEXT` (`PlayerRequestText.cpp:162-320`). The reference
+splits the line with `string::fromCSV`, ignores one with fewer than two fields
+(`PlayerRequestText.cpp:165-167`), and reads `weapon`, `type`, `option` and the remaining
+parameters. It dispatches on `type`: `irc` and `lister` (`serverinfo`, `getprofile`,
+`setprofile`, the buddy options, and `getban` for RC). `PLI_REQUESTTEXT` dispatches on
+`type` too, but on `lister` (`simplelist`, `subscriptions` and others), `pmservers`,
+`pmguilds`, `pmserverplayers`, `pmunmapserver` and `packageinfo`; it has no `irc` branch
+(removed in this range) and no `getprofile` or `setprofile`.
+
+**Scripted profiles.** A script reads or writes a profile with `type` `lister` and
+`option` `getprofile` or `setprofile` (`PlayerRequestText.cpp:255-296`). The first field,
+`weapon`, is the name of the calling weapon and is echoed back in the reply.
+```
+<weapon>,lister,getprofile,<account>
+<weapon>,lister,setprofile,<account>,<name>,<age>,<sex>,<country>,<messenger>,<email>,<url>,<hangout>,<quote>
+```
+- `getprofile` needs at least four fields. It works for any online account, with no rights
+  check. The server sets the player's scripted-profile flag, stores the caller name, and
+  sends `SVO_GETPROF` to the list server with the player id and the account name
+  (`PlayerRequestText.cpp:255-262`).
+- `setprofile` needs at least thirteen fields. The account must equal the sender's own
+  account, compared case-insensitively; otherwise the packet is ignored. The server sends
+  `SVO_SETPROF` with the account and the nine fields, each as a `GCHAR` length plus text
+  (`PlayerRequestText.cpp:263-296`). The length byte is not clamped, so a field longer than
+  223 bytes overflows it. The `PLI_PROFILESET` id byte stays in front for older list
+  servers (`PlayerRequestText.cpp:281-282`). The account is forwarded as the script
+  wrote it (`split[3]`), not as the player's stored name, so the list server must normalise
+  case.
+- The flag is one boolean per player. A legacy `PLI_PROFILEGET` or `PLI_PROFILESET` clears
+  it (`Player.cpp:1944`, `:1956`), which selects how the pending reply is rendered (see
+  `PLO_PROFILE` and `PLO_SERVERTEXT`).
 
 ### PLI_UPDATEGANI (157) - Update GANI Animation
 **Trigger**: Client requests GANI bytecode update
@@ -1428,7 +1485,7 @@ reads `weapon`, `type`, `option` and the remaining parameters, with the same dis
 [STRING: gani_name]  // GANI name (without .gani extension), to end of packet
 ```
 The server lower-cases the name and appends `.gani` (`msgPLI_UPDATEGANI`,
-`PlayerClientPackets.cpp:1533-1564`, name at `:1537-1538`). It then answers by case:
+`PlayerClientPackets.cpp:1543-1574`, name at `:1547-1548`). It then answers by case:
 
 | The gani is | Reply | Source |
 |---|---|---|
@@ -1452,8 +1509,8 @@ reader should not rely on seeing `PLO_GANIBYTECODE`. Not run.
 For a known weapon with non-empty bytecode, the server replies with
 `PLO_HEADEREDBYTECODE (140)` to clients 5.07 and later, and with `PLO_WEAPONBYTECODE (132)`
 `[GCHAR len][name][bytecode]` to older ones. Otherwise it sends nothing
-(`msgPLI_UPDATEWEAPON`, `PlayerClientPackets.cpp:1566-1574`; `Weapon::sendByteCodeToPlayer`,
-`server/src/object/Weapon.cpp:204-216`).
+(`msgPLI_UPDATEWEAPON`, `PlayerClientPackets.cpp:1576-1584`; `Weapon::sendByteCodeToPlayer`,
+`server/src/object/Weapon.cpp:212-224`).
 
 ### PLI_UPDATECLASS (161) - Update NPC Class
 **Trigger**: Client requests class bytecode
@@ -1467,7 +1524,7 @@ a class the server has:
 
 - **CRC matches**: the server calls `registerWithPlayer`, which on a modern server sends the
   announcement again, `PLO_LOADSCRIPT (197)` with the header only for clients 5.07 and later,
-  and the bytecode directly for older ones (`ScriptClass.cpp:72-84`, `PlayerClientPackets.cpp:1588-1592`).
+  and the bytecode directly for older ones (`ScriptClass.cpp:72-84`, `PlayerClientPackets.cpp:1598-1602`).
   An earlier revision of this page said the server sends nothing here.
 - **CRC differs**: the server sends the bytecode raw, `PLO_HEADEREDBYTECODE (140)` to clients
   5.07 and later, `PLO_CLASSBYTECODE (133)` `[GCHAR len][name][bytecode]` to older ones
@@ -1475,7 +1532,7 @@ a class the server has:
 
 For an unknown class, clients 5.07 and later get a header-only `PLO_HEADEREDBYTECODE (140)`,
 and older clients get a name-only `PLO_CLASSBYTECODE` (`msgPLI_UPDATECLASS`,
-`PlayerClientPackets.cpp:1576-1617`).
+`PlayerClientPackets.cpp:1586-1627`).
 
 ### PLI_UPDATEPACKAGEREQUESTFILE (159) - Update Package Request
 **Trigger**: Client requests update package files
@@ -1490,7 +1547,7 @@ and older clients get a name-only `PLO_CLASSBYTECODE` (`msgPLI_UPDATECLASS`,
 
 [Encryption](encryption.md) is the reference for GEN_5. In summary:
 
-- The login packet sets the one-byte key (`server/src/player/PlayerClient.cpp:337-341`).
+- The login packet sets the one-byte key (`server/src/player/PlayerClient.cpp:339-343`).
 - The iterator starts at `0x4A80B38`. Each 4-byte group advances it once:
   `iterator = iterator * 0x8088405 + key`. The data is XORed with the little-endian
   bytes of the iterator.
@@ -1523,7 +1580,7 @@ property-width notes.
 ```
 The reference sends this packet **empty**. It is a "no (more) board data follows" marker.
 The client stays on "Loading" until it gets board data, so `sendStaticLevelData` sends an
-empty `PLO_LEVELBOARD` in three places (`server/src/player/PlayerClient.cpp:1481-1578`):
+empty `PLO_LEVELBOARD` in three places (`server/src/player/PlayerClient.cpp:1483-1580`):
 
 - first, when the player has not finished loading (a client bug workaround: the tiledef
   routine must run before the tiles arrive; `:1512-1513`);
@@ -1557,9 +1614,9 @@ changes inside this packet, but its use is commented out (the style stays 1 or 3
 
 **Trigger**: Level entry, one packet per link. The modern-generation server sends links
 only when it has no NPC-server, or the `clientsidelinks` option is set, or the level is a
-sub-level of a big map (`server/src/player/PlayerClient.cpp:1548-1552`). In both generations
+sub-level of a big map (`server/src/player/PlayerClient.cpp:1550-1554`). In both generations
 the links go out only inside the branch that sends the board: not when the client's cache is
-current or the level was already entered this session (`PlayerClient.cpp:1499-1518`;
+current or the level was already entered this session (`PlayerClient.cpp:1501-1520`;
 `PlayerClientOriginal.cpp:142-157`). The original-generation path sends them without the
 NPC-server condition, but only in that branch.
 ```
@@ -1825,9 +1882,9 @@ against it.
 ```
 The reference never sends it for a level that is part of a gmap. `checkAndInformIfLevelLeader`
 sends it to a player on a non-gmap level who is the leader or alone in it
-(`server/src/player/PlayerClient.cpp:1663-1674`; upstream `042b7c8f`, before which a gmap
+(`server/src/player/PlayerClient.cpp:1665-1676`; upstream `042b7c8f`, before which a gmap
 level always got one), and `leaveLevel` tells the next leader only when the level is not on a
-gmap (`PlayerClient.cpp:1427-1435`). The one-client original path still sends it to the
+gmap (`PlayerClient.cpp:1429-1437`). The one-client original path still sends it to the
 leader or a single player (`PlayerClientOriginal.cpp:202-204`).
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/packet-layouts.md`; not verified against the reference): the leader client runs the level's baddies and timeouts. The 2.05 client
@@ -1869,7 +1926,7 @@ tolerance.
 [message]            // msg_len bytes
 ```
 The server writes `>> (short)m_id >> (char)message.length() << message`
-(`server/src/player/Player.cpp:1831`). Unlike the inbound packet, this form is truly
+(`server/src/player/Player.cpp:1840`). Unlike the inbound packet, this form is truly
 length-prefixed, but the length is that of the message after the inbound truncation quirk
 described under PLI_TOALL.
 
@@ -1884,7 +1941,7 @@ described under PLI_TOALL.
 GCHAR, clamped to -16 to 111.5 tiles, and nudges -11 tiles to -10.5. The sign rule is under
 [Data Types](data-types.md#coordinate-frames-in-gmaps)
 (`server/src/utilities/PropertySerializers.cpp:484-509`, sent at
-`server/src/player/PlayerClient.cpp:1309`).
+`server/src/player/PlayerClient.cpp:1311`).
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/packet-layouts.md`, player-state section; not verified against the reference): the warp stays pending until the level data arrives; the client does
 not move the player on this packet alone. The reference server sends `PLO_PLAYERWARP` and the level data back to back (`server/src/player/PlayerClientOriginal.cpp:53-56`).
@@ -1894,9 +1951,9 @@ not move the player on this packet alone. The reference server sends `PLO_PLAYER
 ```
 [STRING: level_name] // The level that could not be loaded
 ```
-The server writes `<< levelName` (`server/src/player/PlayerClient.cpp:1223`, `:1249`;
+The server writes `<< levelName` (`server/src/player/PlayerClient.cpp:1225`, `:1251`;
 `PlayerClientOriginal.cpp:83`, `:95`), and `<< level->levelName` from `enterLevel`
-(`server/src/player/PlayerClient.cpp:1336`, `:1348`, `:1363`). A client level warp is also
+(`server/src/player/PlayerClient.cpp:1338`, `:1350`, `:1365`). A client level warp is also
 refused with it, without trying to warp, when an NPC server runs and `clientsidelinks` is off
 (`server/src/player/packets/PlayerClientPackets.cpp:64-68`; see
 [PLI_LEVELWARP](#pli_levelwarp-0---level-warp-request)).
@@ -2062,7 +2119,7 @@ says the packet existed in clients 1.31 to 2.03, where it hot-swapped an NPC's s
 
 ### PLO_BADDYHURT (27) - Baddy Hurt
 **Trigger**: A client reports hitting a baddy. The server relays it to the level leader
-only, not to the whole level (`server/src/player/packets/PlayerClientPackets.cpp:537-547`).
+only, not to the whole level (`server/src/player/packets/PlayerClientPackets.cpp:547-557`).
 ```
 [GCHAR: baddy_id]    // Baddy identifier
 [GCHAR: hurt_dx]     // Knockback X (midpoint 64)
@@ -2071,7 +2128,7 @@ only, not to the whole level (`server/src/player/packets/PlayerClientPackets.cpp
 ```
 The server forwards the client's `PLI_BADDYHURT` body (`pPacket.text() + 1`) without
 reading it. The field names come from the commented-out reads at
-`PlayerClientPackets.cpp:542-545`.
+`PlayerClientPackets.cpp:552-555`.
 
 ### PLO_FLAGSET (28) - Flag Set
 **Trigger**: Server or player sets a flag
@@ -2109,7 +2166,7 @@ removes the flag.
 
 ### PLO_SHOWIMGPLAYER (32) - Show Image
 **Trigger**: Player displays image. The server relays the client's `PLI_SHOWIMGPLAYER` body to the
-nearby players (`server/src/player/packets/PlayerClientPackets.cpp:823`).
+nearby players (`server/src/player/packets/PlayerClientPackets.cpp:833`).
 ```
 [GSHORT: player_id]  // Player showing image
 [IMAGE_DATA...]      // The client's showimg body, unchanged
@@ -2137,16 +2194,16 @@ exists. The v6 engine confirms the last rule
 The packet is a weapon name followed by an NPC-prop stream. There is no weapon-type or
 script-type byte. A weapon without bytecode sends its script when the client is 5.07 or
 older. A weapon with bytecode on a modern-generation server sends the joined class list
-(`server/src/object/Weapon.cpp:184-187`). A second packet then tells the client how to
+(`server/src/object/Weapon.cpp:192-195`). A second packet then tells the client how to
 load the code: `PLO_LOADSCRIPT (197)` for clients 5.07 and later, `PLO_WEAPONHASH (193)`
-for clients from 4.042 up to 5.07, and the bytecode itself below 4.042 (`Weapon.cpp:193-199`). The client fetches the code with
+for clients from 4.042 up to 5.07, and the bytecode itself below 4.042 (`Weapon.cpp:201-207`). The client fetches the code with
 `PLI_UPDATEWEAPON (158)`; the answer is `PLO_HEADEREDBYTECODE (140)` or `PLO_WEAPONBYTECODE (132)`.
 A default weapon (`PLO_DEFAULTWEAPON (43)`) skips all of this.
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/packet-layouts.md`; public-server run in `client-internals/decomp-findings-2026-10-25-l/04-public-server-run.md`; not verified against the reference): a weapon name the player already holds is ignored, so re-sending a
 weapon does not replace its script. A new weapon gets the `playerenters` event. In the
 classic script, line breaks are `§`. That is byte `A7` from a Latin-1 server and the two bytes
-`C2 A7` from a UTF-8 server. GServer-v2 sends `PLO_NPCWEAPONDEL` before re-registering a changed weapon (`server/src/Server.cpp:2507-2509`) and joins class client-side scripts to a weapon's script with the single byte `A7` (`server/src/object/Weapon.cpp:328`).
+`C2 A7` from a UTF-8 server. GServer-v2 sends `PLO_NPCWEAPONDEL` before re-registering a changed weapon (`server/src/Server.cpp:2507-2509`) and joins class client-side scripts to a weapon's script with the single byte `A7` (`server/src/object/Weapon.cpp:336`).
 
 ### PLO_NPCWEAPONDEL (34) - NPC Weapon Deleted
 **Trigger**: The server removes a weapon from the player
@@ -2163,7 +2220,7 @@ classic script, line breaks are `§`. That is byte `A7` from a Latin-1 server an
 **Text format**: `<title>:` + byte `0xA7` (the line break) + text. For an admin message the
 title is `Admin <account>` (`server/src/player/packets/PlayerRCPackets.cpp:298,308`); the
 same id also carries `Server message:` and `Word Filter:` notices
-(`server/src/player/Player.cpp:1858,1819`). Already listed in the RC table. Reported: the 2.05
+(`server/src/player/Player.cpp:1860,1870`). Already listed in the RC table. Reported: the 2.05
 client shows it as an admin message (squirelworks' client-analysis notes,
 `protocol/chat-pm-rc.md`, admin-and-staff section).
 
@@ -2177,7 +2234,7 @@ client shows it as an admin message (squirelworks' client-analysis notes,
 [GCHAR: power]       // Explosion power
 ```
 (`server/src/level/Level.cpp:2241`; the relay of a client's explosion is
-`server/src/player/packets/PlayerClientPackets.cpp:862`.)
+`server/src/player/packets/PlayerClientPackets.cpp:872`.)
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/packet-layouts.md`; not verified against the reference): the 2.05 client takes `power & 7`, clamped to 1 to 3, and bit 3 (value
 8) as "owned by that player" (the decompiled reference client does the same, `Preagonal/FourPlay/quattroplay/src/TClient.cpp:3599-3605`).
@@ -2192,10 +2249,10 @@ client shows it as an admin message (squirelworks' client-analysis notes,
 > There are two important details. First, `from_id` is a **GSHORT** (reborn-encoded), not
 > a raw 16-bit big-endian value. If you decode it as `(b0<<8)|b1`, you get incorrect IDs.
 > Second, the body is a quoted-CSV structure (`"","Private message:",<msg>`, with a blank
-> first item, `server/src/player/Player.cpp:1216-1217`), not a bare message string.
+> first item, `server/src/player/Player.cpp:1282-1283`), not a bare message string.
 
 **What the original clients parse** (reported in squirelworks' client-analysis notes, `protocol/chat-pm-rc.md`; not verified against the reference). The 2.05 client reads the body after `from_id` as a
-quoted, comma-separated list and shows the type before the message (for a message containing a line break the reference server sends more than two items after a blank first one, `server/src/player/Player.cpp:1201-1220`, so which items the 2.05 client takes is not settled). The type is
+quoted, comma-separated list and shows the type before the message (for a message containing a line break the reference server sends more than two items after a blank first one, `server/src/player/Player.cpp:1267-1286`, so which items the 2.05 client takes is not settled). The type is
 a label shown before the text: `"Private message:"`, `"Mass message:"`, `"Server Message:"`,
 `"Guild message:"`, or empty. Mass and guild PMs are the same packet with a different label.
 
@@ -2214,7 +2271,7 @@ packet unless the player's level is the active level. The v6 engine decodes the 
 
 ### PLO_LEVELMODTIME (39) - Level Modification Time
 **Trigger**: The server sends it unsolicited on every level entry, after the board and
-chests, so the client can cache the level (`server/src/player/PlayerClient.cpp:1564`;
+chests, so the client can cache the level (`server/src/player/PlayerClient.cpp:1566`;
 `PlayerClientOriginal.cpp:163`, only when it sent the board)
 ```
 [GINT5: mod_time]    // Level modification timestamp
@@ -2224,7 +2281,7 @@ chests, so the client can cache the level (`server/src/player/PlayerClient.cpp:1
 writes the level to its web-level cache with that time. 2.17 to 2.31 do not parse the body;
 they hand the rest of the packet to the active gmap or level object, if one exists.
 In 2.05 captures against the reference server, an empty `PLO_LEVELBOARD`
-appeared around the board and `PLO_LEVELMODTIME` on level entry. GServer-v2 beta4 sends the blank board before the board data (`PlayerClient.cpp:1512-1513`) or instead of it (`:1542-1543`); the server build behind those captures is not known.
+appeared around the board and `PLO_LEVELMODTIME` on level entry. GServer-v2 beta4 sends the blank board before the board data (`PlayerClient.cpp:1514-1515`) or instead of it (`:1544-1545`); the server build behind those captures is not known.
 
 ### PLO_HURTPLAYER (40) - Hurt Player
 **Trigger**: Player takes damage
@@ -2270,7 +2327,7 @@ Reported by squirelworks for the 2.05 client, not verified against the reference
 
 ### PLO_STARTMESSAGE (41) - Start Message
 **Trigger**: Sent once at login with the server's start message
-(`server/src/player/PlayerClient.cpp:526`). The enum comment says 6.037 does not handle it.
+(`server/src/player/PlayerClient.cpp:528`). The enum comment says 6.037 does not handle it.
 ```
 [STRING: message]    // Server start message, to end of packet
 ```
@@ -2294,7 +2351,7 @@ shown again on the next login.
 ```
 [GCHAR: weapon_type] // LevelItemType id of the default weapon (0-24, see the PLO_ITEMADD table)
 ```
-(`server/src/object/Weapon.cpp:169`.)
+(`server/src/object/Weapon.cpp:177`.)
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/packet-layouts.md`; not verified against the reference): the byte is the item index 0 to 24 (bow, bomb, sword and so on), and the
 client adds that built-in weapon.
@@ -2335,7 +2392,7 @@ The v6 engine also gates this packet on the distance per axis
 [STRING: guild_data] // the names joined with commas; a name is quoted only if it holds a comma, quote, backslash or non-printable byte; no trailing comma
 ```
 The layout is what the reference builds with `string::toCSV`
-(`server/src/player/PlayerClient.cpp:533`, `server/include/utilities/StringUtils.h:975-1013`).
+(`server/src/player/PlayerClient.cpp:535`, `server/include/utilities/StringUtils.h:975-1013`).
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/chat-pm-rc.md`, admin-and-staff section; `version-profiles/plo-layouts-217-231.tsv`; not verified against the reference): the 2.05 and 2.17 to 2.31 clients store the list as the staff-guild
 list. The v6 engine does the same
@@ -2353,8 +2410,8 @@ list. The v6 engine does the same
 The enum comment gives the same layout (gs2lib `IEnums.h:217`). The server and NPC form is
 built in `server/src/Server.cpp:2020` and `:2030`. When a **player** triggers an action,
 the server relays it to the other players in the level with `>> (short)m_id` followed by the
-client's `PLI_TRIGGERACTION` body unchanged (`PlayerClientPackets.cpp:1325`). That body
-starts with the same GINT3 npc, GCHAR x and GCHAR y (`PlayerClientPackets.cpp:1070-1071`), so
+client's `PLI_TRIGGERACTION` body unchanged (`PlayerClientPackets.cpp:1335`). That body
+starts with the same GINT3 npc, GCHAR x and GCHAR y (`PlayerClientPackets.cpp:1080-1081`), so
 every form carries all five fields. It does that
 only when the `sendplayertriggers` option is on (the default).
 
@@ -2390,7 +2447,7 @@ replaced by the level in that cell.
 [PLAYER_DATA...]     // Player information
 ```
 The RC form is different. One layout serves every RC version; the builders have no version
-branch (`server/src/player/Player.cpp:801`, `:836-841`, `PlayerClient.cpp:1398-1402`):
+branch (`server/src/player/Player.cpp:801`, `:836-841`, `PlayerClient.cpp:1404-1408`):
 ```
 [GSHORT: player_id]
 [GCHAR: len][STRING: account]
@@ -2400,7 +2457,7 @@ branch (`server/src/player/Player.cpp:801`, `:836-841`, `PlayerClient.cpp:1398-1
 [GCHAR: 82][GCHAR len][STRING: community]  // COMMUNITYNAME, the account name by default
 ```
 For the level, `getLevelName()` returns the gmap name on a gmap and the saved account level
-while the player has no level yet (`PlayerClient.cpp:1167-1174`). See
+while the player has no level yet (`PlayerClient.cpp:1169-1176`). See
 [RC & NC Protocols](rc-nc-protocols.md#rc-addplayer-fields-and-when-it-is-sent).
 
 ### PLO_DELPLAYER (56) - Delete Player (Legacy)
@@ -2448,7 +2505,7 @@ also handle this id, and raise it to script as an RC-chat event (squirelworks' c
 notes, `protocol/v3x-clients.md`).
 
 ### PLO_PROFILE (75) - Player Profile
-**Trigger**: Profile information response. The game server builds it from the list server's answer (`SVI_PROFILE`), `server/src/ServerList.cpp:568-761` at GServer-v2 beta4.
+**Trigger**: Profile information response. The game server builds it from the list server's answer (`SVI_PROFILE`), `server/src/ServerList.cpp:690-806` at GServer-v2 beta4 (fd46f2b7).
 ```
 [GCHAR: len][STRING: account]   // field 0, the profile's owner
 [GCHAR: len][STRING: ...]       // fields 1-9, the list server's nine fields, PLI_PROFILESET order
@@ -2458,7 +2515,7 @@ notes, `protocol/v3x-clients.md`).
                                 // for later clients the configured profile variables, "caption=value"
 ```
 
-The server sends nothing when the profile's owner is a 6.015 or later client (`server/src/ServerList.cpp:583`). The enum comment says 6.037 does not handle the packet (gs2lib `IEnums.h:244`).
+The server drops the answer when the requester or the profile's owner is no longer on the server (`server/src/ServerList.cpp:695-701`). It no longer skips an owner who is a 6.015 or later client; that check is gone from the fd46f2b7 code, so the packet is sent whatever the owner's version. A request made by a script (see `PLI_SENDTEXT`) is answered with `PLO_SERVERTEXT` instead (`server/src/ServerList.cpp:703-741`). The enum comment says 6.037 does not handle the packet (gs2lib `IEnums.h:244`).
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/chat-pm-rc.md`, profiles section, and `version-profiles/plo-layouts-217-231.tsv`; not verified against the reference): the body is a run of `GCHAR length + text` fields read to the end of
 the packet, in the same order as `PLI_PROFILESET`. The 2.05 client needs at least 10 fields (the reference server always sends 11 or more);
@@ -2487,23 +2544,45 @@ NPC-server's machine. The enum comment says 5.07 and later clients do not handle
 raises it to script as the `receivetext` event; 5.00r7 also feeds its buddy list from it
 (squirelworks' client-analysis notes, `protocol/v3x-clients.md` and `protocol/v5x-clients.md`).
 
+**Scripted profile reply.** The game server reads the list server's `SVI_PROFILE` answer as for a classic profile
+(requester id, owner account, nine length-prefixed fields) and turns it into one
+`PLO_SERVERTEXT` line for the requester (`server/src/ServerList.cpp:703-741`). The line is
+quoted CSV and starts with the calling weapon's name:
+```
+<weapon>,lister,profile,<account>,<name>,<age>,<sex>,<country>,<messenger>,<email>,<url>,<hangout>,<quote>,"<H> hrs <M> mins <S> secs"[,<var>,...]
+```
+`<account>` is the profile owner. The online time is appended pre-quoted, with `H` hours,
+`M` minutes and `S` seconds from the owner's online seconds. Each `<var>` is one
+`profilevars` entry as `caption=value`, CSV-quoted where needed
+(`server/src/ServerList.cpp:41-161`). An entry written `caption=variable` keeps its caption,
+and an empty caption becomes a space (`ServerList.cpp:62-71`). A bare default name (for
+example `playerkills`) gets its lowercase converted caption, `kills=5`. A bare name that is
+not a default gives `name=value`. The stock rows read `Kills:=5` only because the stock
+`profilevars` entries are `Kills:=playerkills` and so on (`server/include/Server.h:176`).
+With no variables there is no trailing comma. This
+differs from the classic `PLO_PROFILE` in four ways: it is a text line, not
+length-prefixed fields; the online time is quoted; the account comes after the `profile`
+word, not as field 0; and the variable list has no 26-entry cap (the classic packet stops
+at 26, `server/src/ServerList.cpp:795-796`). The weapon name comes from the client and is
+echoed back unvalidated.
+
 **Buddy lists and list-server tabs.** These ride on 152/154/82 as gtokenized text, as reported
 in squirelworks' client-analysis notes, `client-internals/feature-specs/14-friends-ignore.md`
 (server-source reads, not a capture):
 - Buddy requests go in `PLI_SENDTEXT` as the engine weapon field `GraalEngine`, `lister`, then
   `verifybuddies`, `addbuddy` or `deletebuddy`, then the account list
-  (`server/src/player/PlayerRequestText.cpp:246-254`). The server forwards those three options
+  (`server/src/player/PlayerRequestText.cpp:297-298`). The server forwards those three options
   to the list server, never for guest accounts, and stores nothing itself.
 - The list server answers with `PLO_SERVERTEXT` carrying `weapon`, `lister`, `buddylist`, then
   a comma list of accounts (the reference list server answers only when the client's
   load-from-server preference is 1,
   `graal-serverlist/server/src/ServerConnection.cpp:1507-1519`).
 - `PLI_REQUESTTEXT` types `pmservers` and `pmguilds` are forwarded to the list server as sent
-  (`server/src/player/PlayerRequestText.cpp:129-131`). `pmserverplayers <server>` adds that
+  (`server/src/player/PlayerRequestText.cpp:134-136`). `pmserverplayers <server>` adds that
   server to the player's PM list and, the first time, asks the list server for its players
-  (`server/src/player/PlayerRequestText.cpp:133-134`,
+  (`server/src/player/PlayerRequestText.cpp:138-139`,
   `server/src/player/PlayerExternalPlayers.cpp:25-46`); `pmunmapserver <server>` only removes
-  it locally (`server/src/player/PlayerRequestText.cpp:135-136`,
+  it locally (`server/src/player/PlayerRequestText.cpp:140-141`,
   `server/src/player/PlayerExternalPlayers.cpp:49-75`).
 - A real 2.22 client sent no buddy request on add or delete in a lab run; it only wrote
   `buddyaccounts.txt` locally.
@@ -2537,7 +2616,7 @@ The server sends this **raw 8192-byte board dump** as raw data. It sends the dum
 immediately after a **PLO_RAWDATA (100)** packet that announces the byte count. A client
 usually receives a level's tiles this way, not through PLO_LEVELBOARD. The queue a raw packet
 joins is chosen by the caller: `Player::sendRawPacket` defaults to the normal queue and
-`Player::sendFile` to the file queue (`server/include/object/Player.h:339-340`), and gs2lib's
+`Player::sendFile` to the file queue (`server/include/object/Player.h:341-342`), and gs2lib's
 `addRawPacket` files the packet by that argument (`CFileQueue.cpp:39-47`). The board and
 layer packets use the default raw channel (`server/src/level/Level.cpp:114-117`, `:132-137`). Earlier
 gs2lib revisions chose by packet id instead, board packet to the normal buffer and every
@@ -2650,7 +2729,7 @@ and later get `PLO_HEADEREDBYTECODE (140)` instead. Sent as a raw packet.
 [name]               // Weapon name
 [BYTECODE...]        // Compiled GS2 bytecode, to end of packet
 ```
-**Source**: `Weapon::sendByteCodeToPlayer` (`server/src/object/Weapon.cpp:212-214`). The enum
+**Source**: `Weapon::sendByteCodeToPlayer` (`server/src/object/Weapon.cpp:220-222`). The enum
 comment says to send the weapon first (gs2lib `IEnums.h:268`).
 
 ### PLO_CLASSBYTECODE (133) - Class Bytecode (before 5.07)
@@ -2666,7 +2745,7 @@ instead of a `PLO_WEAPONHASH` for 4.042 to 5.07. Clients 5.07 and later get `PLO
 ```
 **Source**: `ScriptClass::sendByteCodeToPlayer` (`server/src/scripting/ScriptClass.cpp:94-96`). For a
 class the server does not have, it sends the name with no bytecode
-(`server/src/player/packets/PlayerClientPackets.cpp:1609-1612`).
+(`server/src/player/packets/PlayerClientPackets.cpp:1619-1622`).
 
 `PLO_WEAPONHASH (193)`, the pre-5.07 counterpart of the `PLO_LOADSCRIPT` weapon form, is in
 the table at the end of this page.
@@ -2684,9 +2763,9 @@ update (`IEnums.h:270`: `{134}{GSTRING ganiName}{bytecode}`, v4 and later).
 **Source**: `GameAni::sendByteCodeToPlayer` (`server/src/animation/GameAni.cpp:161-175`). The
 server strips a trailing `.gani` from the stored name before sending, and sends the bytecode
 with `sendRawPacket` (`:173`); the handler calls it at
-`server/src/player/packets/PlayerClientPackets.cpp:1559`. It is followed by a
+`server/src/player/packets/PlayerClientPackets.cpp:1569`. It is followed by a
 `PLO_LOADGANI (195)` load command, sent regardless of whether the bytecode itself was sent
-again (`PlayerClientPackets.cpp:1533-1564`). As read, the reference never has bytecode to
+again (`PlayerClientPackets.cpp:1543-1574`). As read, the reference never has bytecode to
 send here (see [PLI_UPDATEGANI](#pli_updategani-157---update-gani-animation)).
 
 ### PLO_HEADEREDBYTECODE (140) - Headered Bytecode (weapon or class)
@@ -2704,19 +2783,19 @@ class bytecode. The id and layout did not change. The two bytecode forms are sen
                      // (quoted-CSV; no CRC in THIS header)
 [BYTECODE...]        // Compiled GS2 bytecode, to end of packet (MAY be empty)
 ```
-**Source**: `Weapon::sendByteCodeToPlayer` (`server/src/object/Weapon.cpp:212-213`) and
+**Source**: `Weapon::sendByteCodeToPlayer` (`server/src/object/Weapon.cpp:220-221`) and
 `ScriptClass::sendByteCodeToPlayer` (`server/src/scripting/ScriptClass.cpp:94-95`), both with
 `sendRawPacket`. gs2lib's enum comment is `{140}{GSHORT info_length}{info}{bytecode}`
 (`IEnums.h:271`). The header is `m_header`, built by `Weapon::generateScriptHeader`
-(`Weapon.cpp:336-359`) or `ScriptClass::generateScriptHeader` (`ScriptClass.cpp:46-70`). It is
+(`Weapon.cpp:344-367`) or `ScriptClass::generateScriptHeader` (`ScriptClass.cpp:46-70`). It is
 Reborn quoted-CSV (`toCSV`) with `<desKey>` as a 64-bit script hash packed as two GINT5s
 (`server/src/scripting/Script.cpp:278-281`), **without** the CRC32. The server sends the
-CRC-bearing variant (`m_headerWithCRC`, `Weapon.cpp:356-359`, `ScriptClass.cpp:66-69`) in
+CRC-bearing variant (`m_headerWithCRC`, `Weapon.cpp:364-367`, `ScriptClass.cpp:66-69`) in
 `PLO_LOADSCRIPT (197)` instead. The unknown-class fallback
-(`msgPLI_UPDATECLASS`, `server/src/player/packets/PlayerClientPackets.cpp:1598-1607`) sends a
+(`msgPLI_UPDATECLASS`, `server/src/player/packets/PlayerClientPackets.cpp:1608-1617`) sends a
 `class,<name>,0,<10 spaces>,<5 spaces>` header with **empty bytecode**, as a plain packet; the
 `0` is the save-to-disk field, so the client does not cache the empty class
-(`:1604-1605`). The code comment now says only that the header disables client caching of
+(`:1614-1615`). The code comment now says only that the header disables client caching of
 the empty class. An older revision's comment added that the packet "should technically be
 `PLO_LOADSCRIPT`" but the client breaks `player.join()` scripts if a missing class arrives
 that way; the choice of 140 has not changed. Parsers must accept an empty bytecode tail. A client older than 5.07 gets `PLO_CLASSBYTECODE (133)` with the name only.
@@ -2758,7 +2837,7 @@ those builds this answers the enum comment's "might delete"; other builds are no
 ```
 
 The reference sends 154 and 155 from script commands
-(`server/src/player/PlayerClient.cpp:1822-1830`).
+(`server/src/player/PlayerClient.cpp:1824-1832`).
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `protocol/packet-layouts.md`; `version-profiles/plo-layouts-217-231.tsv`; not verified against the reference): the local player is frozen for 600 ticks (30 s if a tick is 50 ms) unless
 `PLO_UNFREEZEPLAYER (155)` comes first. The freeze is skipped while some dialogs are open.
@@ -2785,7 +2864,7 @@ props packets belong to that level until the next `PLO_SETACTIVELEVEL`. On a gma
 the gmap name. The server sends it before the first NPC of a block and again whenever the
 NPC's owner changes (`server/src/level/Level.cpp:1468-1473`). It no longer sends it after
 the NPC block or after an adjacent-level reply; `sendDynamicLevelData` sends it only when it
-moves a carried NPC into the level (`server/src/player/PlayerClient.cpp:1611-1613`; upstream
+moves a carried NPC into the level (`server/src/player/PlayerClient.cpp:1613-1615`; upstream
 `042b7c8f`). A live send wraps a packet in it only for a
 recipient on another level (`server/src/Server.cpp:2426-2438`). See
 [GMAP](gmap.md#npc-framing-on-a-gmap).
@@ -2848,7 +2927,7 @@ field. The v6 engine in the C# client's reference tree stores it as a plain ghos
 
 ### PLO_BIGMAP (171) - Big Map Data
 **Trigger**: Sent at login to clients 2.1 and later when the `bigmap` option is set to
-four comma-separated tokens (`server/src/player/PlayerClient.cpp:501-507`), and by the
+four comma-separated tokens (`server/src/player/PlayerClient.cpp:503-509`), and by the
 GS1 `setmap` command (`server/src/scripting/gs1/GS1Commands.cpp:2637`). Same layout as
 `PLO_MINIMAP`. The enum comment says 6.037 does not handle it.
 ```
@@ -2860,7 +2939,7 @@ the token-order note under PLO_MINIMAP.
 
 ### PLO_MINIMAP (172) - Minimap Data
 **Trigger**: Sent at login to clients 2.1 and later when the `minimap` option is set to four
-comma-separated tokens (`server/src/player/PlayerClient.cpp:509-517`), and by the GS1
+comma-separated tokens (`server/src/player/PlayerClient.cpp:511-519`), and by the GS1
 `setminimap` command (`server/src/scripting/gs1/GS1Commands.cpp:2657`).
 ```
 [STRING: map_text]   // "imgfile,levelsfile,x,y": four trimmed tokens joined by commas
@@ -2869,7 +2948,7 @@ The x and y tokens are decimal text, not GCHARs. The enum comment's example is
 `zodiacminimap.txt,zodiacworldminimap3.png,10,10` (gs2lib `IEnums.h:293`). That example puts the
 `.txt` file first, which conflicts with the `imgfile,levelsfile` order of the GS1
 `setminimap` command (`server/src/scripting/gs1/GS1Commands.cpp:2657`). The server relays the
-option text in the order written (`PlayerClient.cpp:509-517`), so the order a client sees is
+option text in the order written (`PlayerClient.cpp:511-519`), so the order a client sees is
 whatever the operator configured; the reference does not settle which one is right.
 
 ### PLO_GHOSTTEXT (173) - Ghost Text
@@ -2888,7 +2967,7 @@ text.
 ```
 
 The reference sends this packet with 0 on every level entry
-(`server/src/player/PlayerClient.cpp:1602`).
+(`server/src/player/PlayerClient.cpp:1604`).
 
 **Reported client behaviour** (squirelworks' client-analysis notes, `version-profiles/plo-layouts-217-231.tsv`; not verified against the reference): in 2.17 to 2.31 the icon shows when the byte is above 0, so any value
 1 or more turns it on.
@@ -2952,7 +3031,7 @@ New-world mode also widens `PLPROP_COLORS` from 5 to 8 bytes
 ```
 The reference server does not build this packet. It relays the list server's
 `SVO_SERVERINFO` text verbatim, and only to a client whose version is 2.1 or later
-(`ServerList.cpp:972-981` at GServer-v2 beta4). The open list server builds that text as
+(`ServerList.cpp:1017-1026` at GServer-v2 beta4). The open list server builds that text as
 `name`, `name`, `ip`, `port` joined with `gtokenize()`
 (`graal-serverlist/server/src/ServerConnection.cpp:1345-1346`). So the fields are
 gtokenized (a field with a space, comma, slash or non-ASCII byte is quoted; pinned gs2lib
@@ -2984,8 +3063,8 @@ nothing (the four-field rule is stated above). The old connection closes 2 to 3 
 
 ### PLO_RPGWINDOW (179) - RPG Window
 **Trigger**: Sent once at login to clients 2.1 and later
-(`server/src/player/PlayerClient.cpp:521-523`). `sendRPGMessage` sends it again later with the
-text as a quoted CSV, split at `#b` (`server/src/player/PlayerClient.cpp:1832-1837`)
+(`server/src/player/PlayerClient.cpp:523-525`). `sendRPGMessage` sends it again later with the
+text as a quoted CSV, split at `#b` (`server/src/player/PlayerClient.cpp:1834-1839`)
 ```
 [CSV: text...]       // Two quoted strings: "Welcome to <server name>.","<vendor> <app> programmed by <credits>."
 ```
@@ -2995,7 +3074,7 @@ it the text.
 
 ### PLO_STATUSLIST (180) - Status List
 **Trigger**: Sent at login to clients 2.1 and later with the server's status-list options
-(`server/src/player/PlayerClient.cpp:537-543`) and at RC login (`server/src/player/PlayerRC.cpp:264`)
+(`server/src/player/PlayerClient.cpp:539-545`) and at RC login (`server/src/player/PlayerRC.cpp:264`)
 ```
 [STRING: statuses]   // The status names joined with "," and NOT quoted, to end of packet
 ```
@@ -3010,7 +3089,7 @@ window already exists.
 
 ### PLO_LISTPROCESSES (182) - List Processes
 **Trigger**: Request client process list. The reference server does not send it: the send
-is commented out because it crashes Windows v6 clients (`server/src/player/PlayerClient.cpp:545-549`).
+is commented out because it crashes Windows v6 clients (`server/src/player/PlayerClient.cpp:547-551`).
 ```
 // No additional data
 ```
@@ -3039,7 +3118,7 @@ The client answers with `PLI_PROCESSRUNNING (45)`.
 **Trigger**: The server sends this packet when it delivers a gmap segment with height
 overrides to a player. It sends nothing for a non-gmap level, or for a segment without
 overrides (`server/src/level/Level.cpp:437-441`, called at
-`server/src/player/PlayerClient.cpp:1507`).
+`server/src/player/PlayerClient.cpp:1509`).
 ```
 [GCHAR: mapX]         // GMAP segment column
 [GCHAR: mapY]         // GMAP segment row
@@ -3089,9 +3168,9 @@ players of version 2.3 or later (`NPC.cpp:618-627`), and to a single player on l
 ### PLO_SERVERLISTCONNECTED (190) - Server Connected to the List Server
 **Trigger**: The 3D client depends on this packet (see
 [3D Client Connection](3d-client-torque-connection.md)). Sent at login when the server is connected to the list server, before
-`PLO_RESETCLIENT` (`server/src/player/PlayerClient.cpp:494-496`). It is also sent to
+`PLO_RESETCLIENT` (`server/src/player/PlayerClient.cpp:496-498`). It is also sent to
 connected players when the list-server link comes up, except NC and NPC-server accounts
-(`server/src/ServerList.cpp:358-370`, the skip at `:365`). RC login sends it too
+(`server/src/ServerList.cpp:480-492`, the skip at `:487`). RC login sends it too
 (`server/src/player/PlayerRC.cpp:252`).
 ```
 // No additional data
@@ -3133,7 +3212,7 @@ the gani length a GSHORT. Squirelworks' client-analysis notes report that real 5
 // No additional data - resets client state, see below
 ```
 
-The reference enum comment says it deletes non-login weapons and classes and all NPCs, that v5 clients also clear every loaded level and cache, and that v6 clients reset the main game object (gs2lib `IEnums.h:315`). Reported for two builds: 4.20r8 clears its weapon and class script lists; 5.00r7 clears every loaded level and the level caches (squirelworks' client-analysis notes, `protocol/v4x-clients.md`, `protocol/v5x-clients.md`; not verified against the reference). The server sends it at login before the weapon list (`server/src/player/PlayerClient.cpp:499`, weapons at `:586-610`).
+The reference enum comment says it deletes non-login weapons and classes and all NPCs, that v5 clients also clear every loaded level and cache, and that v6 clients reset the main game object (gs2lib `IEnums.h:315`). Reported for two builds: 4.20r8 clears its weapon and class script lists; 5.00r7 clears every loaded level and the level caches (squirelworks' client-analysis notes, `protocol/v4x-clients.md`, `protocol/v5x-clients.md`; not verified against the reference). The server sends it at login before the weapon list (`server/src/player/PlayerClient.cpp:501`, weapons at `:588-612`).
 
 ### PLO_LOADGANI (195) - Load GANI
 **Trigger**: Always sent in response to `PLI_UPDATEGANI (157)` (after the optional
@@ -3150,10 +3229,10 @@ The reference enum comment says it deletes non-login weapons and classes and all
 
 The list is **absent** when the server has nothing to override. For a default gani and for a
 gani the server does not have, the reply is `[GCHAR name_len][gani_name]` and nothing more
-(`msgPLI_UPDATEGANI`, `server/src/player/packets/PlayerClientPackets.cpp:1543`, `:1552`); a
+(`msgPLI_UPDATEGANI`, `server/src/player/packets/PlayerClientPackets.cpp:1553`, `:1562`); a
 reader must accept a packet that ends after the name.
 
-**Source**: `msgPLI_UPDATEGANI` (`PlayerClientPackets.cpp:1562`):
+**Source**: `msgPLI_UPDATEGANI` (`PlayerClientPackets.cpp:1572`):
 ```cpp
 sendPacket(CString() >> (char)PLO_LOADGANI >> (char)gani.length() << gani << string::toCSV(std::format("SETBACKTO {}", findAni->getSetBackTo()), "\n"sv, true));
 ```
@@ -3171,7 +3250,7 @@ below that and for (b) (see [GS2 Bytecode Delivery Rule](version-gated-behavior.
                      // (m_headerWithCRC)
 ```
 **Source**: `Weapon::registerWeaponWithPlayer`,
-`server/src/object/Weapon.cpp:195-196`; the class case is `ScriptClass::registerWithPlayer`,
+`server/src/object/Weapon.cpp:203-204`; the class case is `ScriptClass::registerWithPlayer`,
 `server/src/scripting/ScriptClass.cpp:80-81`. The client then asks for what it lacks with
 `PLI_UPDATEWEAPON (158)` or `PLI_UPDATECLASS (161)`, and the answer is
 `PLO_HEADEREDBYTECODE (140)`.
@@ -3184,7 +3263,7 @@ this page needs only the header form.
 
 **Header fields**: `type,name,saveToDisk[0/1],desKey` (two GINT5s = 64-bit hash), then
 `crc32` (GINT5) when it is the `m_headerWithCRC` variant, per the gs2lib `IEnums.h:317` comment
-and `Weapon.cpp:344-359` / `ScriptClass.cpp:54-69` header construction. A parser that
+and `Weapon.cpp:352-367` / `ScriptClass.cpp:54-69` header construction. A parser that
 sees a leading known type name (`weapon,`/`npc,`/`class,`/`gani,`) has the header form.
 
 Ids 104, 108, 109, 168, 181, 193 and 198 are in the table in the next section.
@@ -3203,14 +3282,14 @@ verified against the reference unless a citation is given. `c` = GCHAR, `s` = GS
 
 | Id | Reference name (`IEnums.h`) | Layout | Clients (observed) | What the client does |
 |---|---|---|---|---|
-| PLI 25 | `PLI_TOWEAPON` (`:57`) | `str name`, `str image`, `s scriptLength`, script (`{GSTRING name}{GSTRING image}{GSHORT scriptLength}{STRING script}`). Unlike `PLO_NPCWEAPONADD` it has no prop-id bytes between the fields (compare `Weapon.cpp:174-179`) | 1.21 to 1.37 (also in the enum comment) | Uploads each weapon the player holds. 1.38 replaced it with `PLI_WEAPONADD (33)`. GServer-v2 beta4 has no handler: it logs "Unknown Player Packet" and disconnects after the third invalid packet within a minute (`Player.cpp:1713-1731`, counter reset `PlayerClient.cpp:277-281`). A lab test saw beta4 drop a 1.33 client for it |
+| PLI 25 | `PLI_TOWEAPON` (`:57`) | `str name`, `str image`, `s scriptLength`, script (`{GSTRING name}{GSTRING image}{GSHORT scriptLength}{STRING script}`). Unlike `PLO_NPCWEAPONADD` it has no prop-id bytes between the fields (compare `Weapon.cpp:182-187`) | 1.21 to 1.37 (also in the enum comment) | Uploads each weapon the player holds. 1.38 replaced it with `PLI_WEAPONADD (33)`. GServer-v2 beta4 has no handler: it logs "Unknown Player Packet" and disconnects after the third invalid packet within a minute (`Player.cpp:1779-1797`, counter reset `PlayerClient.cpp:279-283`). A lab test saw beta4 drop a 1.33 client for it |
 | PLO 104 | `PLO_FILEDECRYPTKEY` (`:258`) | `str filename`, `c keyPurpose`, `i5 lo`, `i5 hi` | 3.153 to 6.03r7 | Stores an 8-byte DES key (`lo`, `hi` little-endian) for the package or file with that name. The enum comment gives purpose 0 = `.gpake`, 1 = `.enc`. The decompiled client parses the same layout (`TClient.cpp:5100-5125`, little-endian key at `:4852-4861`). The server never sends it |
 | PLO 108 | `PLO_PING` (`:262`) | `c sub`, `s value` | 4.20, 6.01, 6.03 (not 5.x) | `sub` 0: the client answers `PLI 162` with `!` + `s min(value, 0x6FFF)`. `sub` 1: the client stores `value`. Handled before the main dispatch, like 100. The decompiled client does the same (`TClient.cpp:1994-2021`, `:935-957`). The server never sends it |
 | PLI 162 | `PLI_PONG` (`:162`) | `c type`, `s value`. Game clients send type 1 (`!`) on a reply to 108. RC3: empty | as above | The answer to PLO 108. RC3 and the 2010 Linux RC send it empty every 60 s. The server handles it only for RC, as a stub (`PlayerRC.cpp:86`, `packets/PlayerRCPackets.cpp:1634-1638`) |
 | PLO 109 | `PLO_HTTPDOWNLOAD` (`:263`) | `i5 modtime`, `str localname`, `str url` | 5.24r4 to 6.03r7 | Downloads the URL over HTTP and stores it under the local name. The decompiled client parses the same layout (`TClient.cpp:5075-5098`). The server never sends it |
 | PLO 168 | `PLO_ONLINEMODE` (`:289`) | empty | 2.05 to 6.03r7 | Sets a one-time flag on the local player. The server sends it after the login burst (`Player.cpp:774-775`) |
 | PLO 181 | `PLO_PLAYERNOUDP` (`:302`) | `s player_id`, `c toggle` | 2.17 to 5.24r4 | Sets a boolean on that player to `toggle > 0`. The enum comment says the toggle removes the player from the "nearby" list that UDP peer-to-peer uses. The server never sends it |
-| PLO 193 | `PLO_WEAPONHASH` (`:314`) | `i5 crc32`, rest = weapon name | 4.04r2 to 5.12 | Loads the cached `weblevels/weapons/<name>.code` if its zlib CRC32 matches. If not, the client asks for the script with `PLI_UPDATEWEAPON (158)`. The server sends it to clients from 4.042 up to 5.07 on a modern server (`Weapon.cpp:197-198`), and the value is the zlib CRC32 of the bytecode (`server/src/scripting/Script.cpp:283-284`) |
+| PLO 193 | `PLO_WEAPONHASH` (`:314`) | `i5 crc32`, rest = weapon name | 4.04r2 to 5.12 | Loads the cached `weblevels/weapons/<name>.code` if its zlib CRC32 matches. If not, the client asks for the script with `PLI_UPDATEWEAPON (158)`. The server sends it to clients from 4.042 up to 5.07 on a modern server (`Weapon.cpp:205-206`), and the value is the zlib CRC32 of the bytecode (`server/src/scripting/Script.cpp:283-284`) |
 | PLO 198 | `PLO_SERVEROPTIONS` (`:318`) | `i5 value` | 5.24 / 6.00 beta and later | Stored, and not read anywhere up to 6.03. The server never sends it |
 
 The reference names PLO 60, 81, 83 and 110 `PLO_UNHANDLED60`, `PLO_UNHANDLED81`,

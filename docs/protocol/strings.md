@@ -179,11 +179,11 @@ Do not use only "gstring" without context.
 | Packet | String Type | Field |
 |--------|-------------|-------|
 | PLI_LEVELWARP | Read-to-end | Level name (after X, Y) |
-| PLI_TOALL | Length byte on the wire, read-to-end by the server | Chat message. Reference quirk: `readString(readGUChar())` (`server/src/player/Player.cpp:1821`) converts the length to its decimal text (gs2lib `CString.cpp:133-138`) and uses that as a delimiter (gs2lib `CString.cpp:272-291`), so the length is never used as a length and the message is cut at the first occurrence of those digits |
+| PLI_TOALL | Length byte on the wire, read-to-end by the server | Chat message. Reference quirk: `readString(readGUChar())` (`server/src/player/Player.cpp:1823`) converts the length to its decimal text (gs2lib `CString.cpp:133-138`) and uses that as a delimiter (gs2lib `CString.cpp:272-291`), so the length is never used as a length and the message is cut at the first occurrence of those digits |
 | PLO_LEVELNAME | Read-to-end | Level name (entire payload) |
 | PLO_LEVELLINK | Read-to-end | Link data |
 | PLO_FILESENDFAILED | Read-to-end | Filename |
-| PLO_TOALL | Length-prefixed | Chat message (after the GSHORT player ID; `server/src/player/Player.cpp:1838`) |
+| PLO_TOALL | Length-prefixed | Chat message (after the GSHORT player ID; `server/src/player/Player.cpp:1840`) |
 | Player props (nickname, etc.) | Length-prefixed | Various string properties |
 | NPC props | Length-prefixed | Various string properties |
 

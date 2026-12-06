@@ -28,7 +28,7 @@ simply `x` and `y`.
 |-----------------|---------------|
 | `PLI_LEVELWARP` / `PLI_LEVELWARPMOD` destination X/Y | **Local**, in the target level, when the destination is a named sub-level. The server adds that sub-level's origin (`PlayerClientPackets.cpp:81-89`). When the destination name ends in `.gmap`, or is the gmap level itself, the server takes the position with origin (0, 0), as **gmap-global** (`PlayerClientPackets.cpp:72-75`, `:91-94`) |
 | `PLO_PLAYERWARP` X/Y | **Local**, in the target level |
-| `PLO_PLAYERWARP2` X/Y | **Local**, then Z (`gchar z+50`), then separate `gmap_x`/`gmap_y` segment coordinates and the level name (`PlayerClient.cpp:1298`). The pre-2.x path never sends it (`PlayerClientOriginal.cpp:53`) |
+| `PLO_PLAYERWARP2` X/Y | **Local**, then Z (`gchar z+50`), then separate `gmap_x`/`gmap_y` segment coordinates and the level name (`PlayerClient.cpp:1300`). The pre-2.x path never sends it (`PlayerClientOriginal.cpp:53`) |
 | Player `GMAPLEVELX` (43), `GMAPLEVELY` (44) | **Segment (grid)** |
 | NPC `GMAPLEVELX` (41), `GMAPLEVELY` (42) | **Segment (grid)** |
 | Player/NPC X/Y and X2/Y2 entity properties | **Local** to the current segment, always. The reference server stores and relays them as level-local pixels, and the grid position travels separately in `GMAPLEVELX`/`GMAPLEVELY` |
@@ -37,7 +37,7 @@ simply `x` and `y`.
 #### What the reference does with X/Y and X2/Y2
 
 All four of the player props X, Y, X2 and Y2 map to the same field,
-`character.localPixelX/Y` (`server/include/object/Player.h:718-719`, `:781-782`). The X2/Y2
+`character.localPixelX/Y` (`server/include/object/Player.h:733-734`, `:796-797`). The X2/Y2
 setter stores the received pixel value unchanged
 (`server/src/player/PlayerProps.cpp:1041-1077`). NPC X2/Y2 map to the same field
 (`server/include/object/NPC.h:720-721`). The server never writes a world value into X2/Y2.
@@ -178,7 +178,7 @@ property to an integer tile before selecting its segment.
 
 - `PLO_LEVELNAME` is sent once per sub-level the server streams, with the sub-level
   name, and then again with the gmap name, followed by an empty `PLO_LEVELBOARD`, so the
-  client's current level stays the gmap (`PlayerClient.cpp:1507`, `:1568-1572`). The second
+  client's current level stays the gmap (`PlayerClient.cpp:1509`, `:1570-1574`). The second
   pair goes out only for a segment of a gmap.
 - A client crossing a seam sends `GMAPLEVELX`/`GMAPLEVELY`. The server reverts them when
   the current level is not a gmap. Otherwise it records the leave time of the old sub-level
@@ -186,15 +186,15 @@ property to an integer tile before selecting its segment.
   of the new sub-level or touches the neighbours (`PlayerProps.cpp:906-937`; upstream
   `042b7c8f`). The dynamic send now follows the client's `PLI_ENTERLEVEL (46)`, which runs
   `enterSubLevel` for the segment and marks it and its eight neighbours as seen
-  (`PlayerClientPackets.cpp:1459-1492`).
+  (`PlayerClientPackets.cpp:1469-1502`).
 
 Before `enterLevel` calls `leaveLevel`, `warp` stores the destination's local pixels and
 sets the cell to the destination cell for a gmap destination, or (0,0) for a non-gmap
-destination (`PlayerClient.cpp:1277-1313`). On the old level, the leave is therefore recorded
+destination (`PlayerClient.cpp:1279-1315`). On the old level, the leave is therefore recorded
 and announced around the destination cell and position for a gmap destination, or cell
 (0,0) plus the destination's local position for a non-gmap destination
-(`PlayerClient.cpp:1421-1422`, `:1450-1452`). `leaveLevel` returns early when the old gmap has
-no sub-level at that cell, in which case no leave is recorded or announced (`:1416-1419`).
+(`PlayerClient.cpp:1423-1424`, `:1452-1454`). `leaveLevel` returns early when the old gmap has
+no sub-level at that cell, in which case no leave is recorded or announced (`:1418-1421`).
 This was read, not run.
 
 ## NPC Framing on a Gmap
@@ -210,7 +210,7 @@ name (`:383`), the cell in `mapX`/`mapY`, and stamps `GMAPLEVELX`/`GMAPLEVELY` (
 | NPC X/Y (2/3) and X2/Y2 (75/76) | **Local** pixels of the cell (`server/include/object/NPC.h:720-721`) |
 | NPC `GMAPLEVELX`/`GMAPLEVELY` (41/42) | The cell, `GBYTE1` (`NPC.h:686-687`). The gmap loader and `addNPC` stamp both props for every cell, including (0,0) (`LevelLoader.cpp:386-391`, `Server.cpp:1518-1521`). Only an NPC not stamped by either relies on the reset's always-sent set, which stamps the cell props only outside (0,0) (`NPC.cpp:144-150`) |
 | Movement across a seam | The server wraps local into the new cell and sends only the axis that changed (`NPC.cpp:488-499`). A script `x`/`y` write does the same (`NPC.cpp:1939-1994`). `NPC::warp` sends X2/Y2 and both cell props (`NPC.cpp:188-198`) |
-| `PLO_SETACTIVELEVEL` | The gmap name. Sent before the first NPC of a block and again whenever the owner changes (`server/src/level/Level.cpp:1446-1481`). It is no longer sent after the NPC block or after an adjacent-level reply: `sendDynamicLevelData` sends it only when it moves a carried NPC into the level (`server/src/player/PlayerClient.cpp:1611-1613`; upstream `042b7c8f`). Live sends carry no wrapper: `sendPacketToNearby` wraps a packet in `SETACTIVELEVEL` only for a recipient whose level name differs (`server/src/Server.cpp:2426-2438`), and everyone on one gmap shares the name |
+| `PLO_SETACTIVELEVEL` | The gmap name. Sent before the first NPC of a block and again whenever the owner changes (`server/src/level/Level.cpp:1446-1481`). It is no longer sent after the NPC block or after an adjacent-level reply: `sendDynamicLevelData` sends it only when it moves a carried NPC into the level (`server/src/player/PlayerClient.cpp:1613-1615`; upstream `042b7c8f`). Live sends carry no wrapper: `sendPacketToNearby` wraps a packet in `SETACTIVELEVEL` only for a recipient whose level name differs (`server/src/Server.cpp:2426-2438`), and everyone on one gmap shares the name |
 | `PLO_NPCDEL2` | `{GChar len}{level}{GInt3 id}` with the NPC's level name, the gmap name here. The server sends it to a recipient whose own level name differs from the NPC's, and plain `PLO_NPCDEL` to the rest (`Server.cpp:1649-1656`) |
 | `PLO_NPCMOVED` | Only when the NPC changes `Level` (`NPC.cpp:203-210`), and it names the destination level. A seam crossing inside one gmap is a props update (X2/Y2 and the changed cell axis), not `PLO_NPCMOVED` |
 
@@ -242,9 +242,9 @@ pygserver sends both cell props for every gmap NPC, including (0,0)
 ## Range on Entry and Hop
 
 **NPCs.** Entry and a segment hop send the NPCs of the 3x3 cells around the player's cell,
-clipped to the grid (`PlayerClient::sendDynamicLevelData`, `PlayerClient.cpp:1580-1608`;
+clipped to the grid (`PlayerClient::sendDynamicLevelData`, `PlayerClient.cpp:1582-1610`;
 `Level::findNPCsInRangeForData`, `Level.cpp:3454-3506`). The filter time is the leave
-time of the **entered** cell (`getLevelLastEnteredTime(subLevel)`, `PlayerClient.cpp:1590`).
+time of the **entered** cell (`getLevelLastEnteredTime(subLevel)`, `PlayerClient.cpp:1592`).
 The server never consults a neighbour's own record. On a first visit to the entered cell
 the record is empty, and the NPCs of all nine cells go out with every prop ever set.
 
@@ -257,7 +257,7 @@ the record is empty, and the NPCs of all nine cells go out with every prop ever 
   itself: a map-owned NPC is visible only while `|player cell - NPC cell| <= 1` on both axes
   (`TServerNPC.cpp:407-456`), re-tested when the player's map position changes
   (`checkMapPos`, `TServerNPC.cpp:1385-1386`). The client keeps the cached NPC.
-- Horses and baddies are not sent on a gmap (`PlayerClient.cpp:1594-1598`).
+- Horses and baddies are not sent on a gmap (`PlayerClient.cpp:1596-1600`).
 - Board changes go out for the entered cell only. A timed restore of a change reaches only
   the players in the cell of the change (`sendPacketToOneLevelPart`,
   `server/src/level/LevelBoardChange.cpp:61`). The 3x3 `sendPacketToNearby` form is
@@ -271,7 +271,7 @@ order, so a diagonal hop also leaves and enters the cell at the new value of the
 axis and the old value of the second.
 
 **Players.** Entry and hop exchange `JOINLEAVELVL = 1` props both ways with the players
-that `findPlayersInRangeForSync` returns (`PlayerClient.cpp:1642-1658`). On a gmap that is a
+that `findPlayersInRangeForSync` returns (`PlayerClient.cpp:1644-1660`). On a gmap that is a
 tile box, inclusive on both axes, `abs(dx) <= syncdistancex` and `abs(dy) <= syncdistancey`,
 default 192 tiles each (`Level.cpp:3294-3347`, `server/include/Server.h:127`). The default covers a
 3x3 gmap. The audience rules are in [Server-Side Behavior](serverside-behavior.md#gmap-audiences).
@@ -290,8 +290,8 @@ The reference client keeps two level targets. Read both when you route a packet.
   unchanged otherwise (`TClient.cpp:3224-3241`). It never touches the NPC owner. So an NPC
   owner set by an earlier `PLO_SETACTIVELEVEL` stays in force until the next one.
 - The server answers `PLI_ADJACENTLEVEL` with the same two names as an entry: the
-  neighbour's `.nw` name first, then `getLevelName()` (`PlayerClient.cpp:1507`, `:1570`,
-  which on a gmap is the gmap name, sent only for a segment of a gmap, `:1568-1572`). The neighbour's block is therefore addressed to the
+  neighbour's `.nw` name first, then `getLevelName()` (`PlayerClient.cpp:1509`, `:1572`,
+  which on a gmap is the gmap name, sent only for a segment of a gmap, `:1570-1574`). The neighbour's block is therefore addressed to the
   neighbour until the closing `.gmap` name returns the target to the player's own level.
 - Items, explosions and the item-removal packet are dropped when the level-data target is
   not the player's own level (`TClient.cpp:3595`, `:3665`, `:3719`). Bombs use the player's action
@@ -317,7 +317,7 @@ On the reference server a gmap is one `Level` whose size is the whole map
 
 | Construct (server-side GS1) | Frame |
 |-----------------------------|-------|
-| NPC `x`/`y`, `players[i].x`/`y`, player `x`/`y` | Whole-map. Reads return `getTilePosition()` (`NPC.cpp:1939-1970`, `server/src/player/Player.cpp:1433-1462`). A write recomputes the cell from the global pixel and stamps the changed `GMAPLEVELX`/`GMAPLEVELY` (`NPC.cpp:1947-1994`) |
+| NPC `x`/`y`, `players[i].x`/`y`, player `x`/`y` | Whole-map. Reads return `getTilePosition()` (`NPC.cpp:1939-1970`, `server/src/player/Player.cpp:1499-1528`). A write recomputes the cell from the global pixel and stamps the changed `GMAPLEVELX`/`GMAPLEVELY` (`NPC.cpp:1947-1994`) |
 | `tiles[x,y]` | Whole-map. The index is `(max(0,x) << 32) \| max(0,y)` (`GS1Visitor.cpp:1586-1593`). The setter and getter wrap with `x %= width`, clamp, and pick the segment from the result, so a missing segment reads 0 and ignores a write (`GS1Variables.cpp:389-444`). The neighbour hop for an index above 64 applies only on a bigmap (`:365-385`) |
 | `updateboard x,y,w,h` | Whole-map rectangle. Four arguments, each `max(0, v)`; `toWholeTileRectangleArea` truncates the position and sizes the rectangle `ceil(frac + w)` (`GS1Commands.cpp:3742-3755`, `Extents.h:1082-1092`). One part per segment goes as `PLO_BOARDMODIFY2` to the players in that part's cell (`LevelBoardChange.cpp:61`; the 3x3 form is commented out, `:63-69`) |
 | `putnpc image,file,x,y` | Whole-map tiles. `addNPC` takes the cell from `toMapPosition(x, y)` and stamps both cell props (`Server.cpp:1514-1522`). The props packet goes to the 3x3 around the NPC (`Server.cpp:1606-1610`) |
@@ -332,7 +332,7 @@ script layer stays tile 0. `updateboard` changes revert after `respawntime` (def
 
 **Not established**: the rounding of fractional `updateboard` arguments beyond the
 `toWholeTileRectangleArea` code above, and the `playerx`/`playery` builtin name mapping
-(only the object property `x` at `Player.cpp:1433` was read).
+(only the object property `x` at `Player.cpp:1499` was read).
 
 **Client-side scripts** (GS1 and GS2) use the same whole-map frame for an NPC's `x` and `y`.
 The client reads `local + (mapX << 6)` and writes `value - (mapX << 6)`
@@ -368,10 +368,10 @@ the sender's cell origin (`getSubLevelOrigin()`) and does not wrap.
 
 | Packet | Client rule | Server rule |
 |--------|-------------|-------------|
-| `PLI_TRIGGERACTION` | A script `triggeraction` sends `x - (mapX << 6)`, encoded `0..110` tiles (`TInitStatics.cpp:3954-3978`, `TClient.cpp:4306-4362`) | `pixelLoc = origin + wire` (`PlayerClientPackets.cpp:1071-1073`, `:1329`). The reference then tests that global point against the NPC's box wrapped to local pixels (`server/include/npcserver/NPCServer.h:260`, `server/include/utilities/Extents.h:1115-1118`), so a client trigger action only hits an NPC when the sender is in the gmap's first cell |
-| `PLI_BADDYADD` (`putcomp`) | Local, unwrapped | The server takes the wire value modulo 64 tiles (`toLocalPixelPosition`) and files the baddy in the sender's level (`PlayerClientPackets.cpp:561-569`). On a gmap the reference creates no baddy at all (`Level.cpp:1948-1952`) |
-| `PLI_HITOBJECTS` | `hitobjects` sends `x - (mapX << 6)`, and sends **nothing** for a point outside 0..64 (`TClient.cpp:1448-1464`, `TInitStatics.cpp:3409-3423`) | Reads half-tiles as local (`PlayerClientPackets.cpp:1033-1045`) |
-| `PLI_PUTNPC` | The reference client has no sender for this packet. pyReborn sends the script's whole-map tile, clamped to the byte range | The server reads the position as tiles of the **whole map** and takes the cell from the value itself (`PlayerClientPackets.cpp:761-787`, `Server.cpp:1514-1522`). The wire byte is a `GUCHAR` of half-tiles, so the range ends at 111.5 tiles. pygserver creates the NPC in the loaded segment that holds the point, and nowhere when none does (pygserver commit `1735ea9`) |
+| `PLI_TRIGGERACTION` | A script `triggeraction` sends `x - (mapX << 6)`, encoded `0..110` tiles (`TInitStatics.cpp:3954-3978`, `TClient.cpp:4306-4362`) | `pixelLoc = origin + wire` (`PlayerClientPackets.cpp:1081-1083`, `:1339`). The reference then tests that global point against the NPC's box wrapped to local pixels (`server/include/npcserver/NPCServer.h:260`, `server/include/utilities/Extents.h:1115-1118`), so a client trigger action only hits an NPC when the sender is in the gmap's first cell |
+| `PLI_BADDYADD` (`putcomp`) | Local, unwrapped | The server takes the wire value modulo 64 tiles (`toLocalPixelPosition`) and files the baddy in the sender's level (`PlayerClientPackets.cpp:571-579`). On a gmap the reference creates no baddy at all (`Level.cpp:1948-1952`) |
+| `PLI_HITOBJECTS` | `hitobjects` sends `x - (mapX << 6)`, and sends **nothing** for a point outside 0..64 (`TClient.cpp:1448-1464`, `TInitStatics.cpp:3409-3423`) | Reads half-tiles as local (`PlayerClientPackets.cpp:1043-1055`) |
+| `PLI_PUTNPC` | The reference client has no sender for this packet. pyReborn sends the script's whole-map tile, clamped to the byte range | The server reads the position as tiles of the **whole map** and takes the cell from the value itself (`PlayerClientPackets.cpp:771-797`, `Server.cpp:1514-1522`). The wire byte is a `GUCHAR` of half-tiles, so the range ends at 111.5 tiles. pygserver creates the NPC in the loaded segment that holds the point, and nowhere when none does (pygserver commit `1735ea9`) |
 | `PLI_BOMBADD` (`putbomb`) | The wire byte read as local; a client that wraps to 0..63 sends what the server reads | Reads each byte modulo 128 half-tiles, i.e. modulo 64 tiles (`PlayerClientPackets.cpp:222-224`) |
 | `PLI_HORSEADD` | The wire value is read as local | `origin + wire` in the sender's cell (`PlayerClientPackets.cpp:264-276`) |
 
@@ -390,13 +390,13 @@ These are deliberate and differ from the reference server. Each one has a cost, 
   (`fire_trigger_at` in `pygserver/pygserver/npc.py`, `segments_around` in
   `pygserver/pygserver/gs1/frame.py`). Scripts can therefore receive actions the reference misses.
 - **Baddies stay on gmap segments.** The reference has none on a gmap: `addBaddy`
-  returns nothing (`Level.cpp:1948-1952`) and entry sends none (`PlayerClient.cpp:1594-1598`).
+  returns nothing (`Level.cpp:1948-1952`) and entry sends none (`PlayerClient.cpp:1596-1600`).
   pygserver keeps and ticks them per segment. Scripts that branch on `compuscount` differ,
   and `compusdied` can fire.
 - **A client bomb is still relayed when an NPC server exists.** The reference hands the
   bomb to its own bomb engine and relays nothing (`PlayerClientPackets.cpp:233-247`).
 - **A level change releases a carried NPC.** The reference moves the carried NPC with the
-  player (`PlayerClient.cpp:1611-1639`). pygserver sends `CARRYNPC 0` and drops the id.
+  player (`PlayerClient.cpp:1613-1641`). pygserver sends `CARRYNPC 0` and drops the id.
   A pickup on a gmap is refused as on the reference (`PlayerProps.cpp:671-677`).
 - **Enter and leave events fire on a segment hop.** The reference queues `playerenters` and
   `playerleaves` only from `Level::addPlayer`/`removePlayer` (`Level.cpp:1550`, `:1561`), that is,
@@ -410,11 +410,11 @@ These are deliberate and differ from the reference server. Each one has a cost, 
   gmap in the reference (`GS1Variables.cpp:92-155`); pygserver's cover the script's segment only.
 - **The visit record stays on the cell actually left.** On a warp the reference sets
   the player's cell to the destination cell for a gmap destination, or (0,0) for a non-gmap
-  destination, before `enterLevel` calls `leaveLevel` (`PlayerClient.cpp:1277-1313`). The leave
+  destination, before `enterLevel` calls `leaveLevel` (`PlayerClient.cpp:1279-1315`). The leave
   is recorded and announced on the old level around the destination cell and position for
   a gmap destination, or cell (0,0) plus the destination's local position for a non-gmap
-  destination (`:1421-1422`, `:1450-1452`). `leaveLevel` returns early when the old gmap has no
-  sub-level at that cell, in which case no leave is recorded or announced (`:1416-1419`).
+  destination (`:1423-1424`, `:1452-1454`). `leaveLevel` returns early when the old gmap has no
+  sub-level at that cell, in which case no leave is recorded or announced (`:1418-1421`).
   This was read, not run.
 
 ## The `.gmap` File Format
@@ -439,7 +439,7 @@ derived from the rows.
 
 `PLO_BIGMAP` and `PLO_MINIMAP` are separate. They come from the `bigmap` and `minimap`
 server options, four comma-separated values each, and go to clients of version 2.1 and
-later during login after `PLO_RESETCLIENT` (`PlayerClient.cpp:501-519`).
+later during login after `PLO_RESETCLIENT` (`PlayerClient.cpp:503-521`).
 
 ## Loaded GMAP Versus Current Segment
 

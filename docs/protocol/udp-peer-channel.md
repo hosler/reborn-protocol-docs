@@ -26,7 +26,7 @@ against GServer-v2 beta4.
   GServer-v2 beta4) and relays both props to nearby players at login
   (`loginPropsClientOthers`, `PlayerProps.h:160`) and whenever `UDPPORT` changes
   (`clientPropsSharedLocal`, `PlayerProps.h:217`). `IPADDR` is the address the server sees
-  on the client's TCP connection (`PlayerClient.cpp:291-295`); a client cannot set it
+  on the client's TCP connection (`PlayerClient.cpp:293-297`); a client cannot set it
   (`PlayerProps.cpp:830-832`). Widths: [player properties](packet-structures.md).
 
 ## Datagram format
